@@ -1,125 +1,132 @@
 <div align="center">
   <img src="assets/logo.svg" width="84" height="84" alt="agx logo" />
   <br/>
-  <strong>agx</strong> · <strong>2× Your Antigravity &amp; Gemini Quota</strong>
-  <p>Bridge your independent Gemini Web Agent pool (<code>4 Carbon · Deep Think</code>) into IDE/CLI <code>/model</code> selectors (OpenAI / Anthropic / Vertex), Antigravity Subagents, Tailscale HTTPS MCP &amp; Terminal TUI.</p>
+  <strong>AGX + AGX Desktop</strong> · <strong>Gemini Web Pool, Gateway Tri-Protocolo, MCP &amp; App Desktop</strong>
   <p>
-    <a href="README.md"><strong>English</strong></a> ·
-    <a href="docs/README.zh-CN.md">简体中文</a> ·
-    <a href="docs/README.zh-TW.md">繁體中文</a> ·
-    <a href="docs/README.ja.md">日本語</a> ·
-    <a href="docs/README.ko.md">한국어</a> ·
-    <a href="docs/README.es.md">Español</a> ·
-    <a href="docs/README.fr.md">Français</a> ·
-    <a href="docs/README.de.md">Deutsch</a>
+    Baseado na ideia inicial e no projeto original <a href="https://github.com/xsser/agx"><strong>xsser/agx</strong></a>, expandido com cliente desktop nativo em <strong>Tauri v2 (Rust + React)</strong>, suporte aprimorado para <strong>Windows</strong> e idioma <strong>pt-BR</strong> embutido como padrão.
   </p>
 </div>
 
 ---
 
-> [!TIP]
-> **1-Click AI Setup** — Copy and paste this prompt into **Antigravity, Claude Code, Cursor, or Codex** to install, login, mount the MCP server, and set up Tailscale HTTPS automatically:
+## Origem e Créditos
+
+Este repositório parte da ideia inicial e da arquitetura criada por **[xsser/agx](https://github.com/xsser/agx)** (que transforma o pool do Gemini Web Agent em um gateway local OpenAI/Anthropic/Vertex, servidor MCP e TUI).
+
+Sobre essa base, este monorepo reúne:
+- **`src/`, `bin/`, `scripts/`**: núcleo CLI, Gateway HTTP/SSE e servidor MCP `agx` com **`pt-BR` embutido como idioma padrão**, UTF-8 forçado no `agx mcp-serve` no Windows e registro de tracebacks em `mcp-serve.log`.
+- **`desktop/`**: aplicativo desktop **AGX Desktop** construído em **Tauri v2 + Rust + React + TypeScript** (detalhes também em [`desktop/README.md`](desktop/README.md)).
+
+---
+
+## Estrutura do Repositório
 
 ```text
-Install and configure agx on my machine so I can 2x my Antigravity / Gemini quota. Pause only if macOS Keychain prompts for permission, if I need to paste a fallback browser cURL, or click a Tailscale link:
-
-1. Run `./install.sh` in the agx repo and verify `agx --help`.
-2. Run `agx login` — on macOS/Linux it automatically scans local Chromium browsers (Chrome / Arc / Brave / Edge) for `.google.com` sessions, enables seamless auto-renewal, and dynamically adapts to the highest model tier & `/agent` or `/app` capability on my account (use `agx config` if a proxy or multi-account `authuser` is needed).
-3. Run `agx mcp-agent install` to install the `agx-relay` plugin (generates `/gemini-web*` dropdown model items tailored to my account's live models + `flash_lite` Subagent quota-saving forwarder) and register `"agx": {"command": "agx", "args": ["mcp-serve"]}` into `~/.gemini/config/mcp_config.json` safely.
-4. If I also need remote HTTPS MCP access via Tailscale: run `agx mcp-http start --daemon --idle-timeout 60`, run `agx mcp-http funnel on` (show me any Tailscale auth URL if prompted), mint a test token with `agx mcp-http token --ttl 30m`, and print the URL + `tailscale funnel off` teardown command.
+agx/
+├── src/          # Código-fonte Python do CLI, Gateway e MCP
+├── bin/          # Binário empacotado (agx e agx.sh)
+├── scripts/      # Empacotador determinístico (pack.py)
+├── desktop/      # Aplicativo Desktop (Tauri v2 + Rust + React/TS)
+└── docs/         # Documentação multilíngue original
 ```
 
 ---
 
-<img src="assets/gemini.svg" width="16" height="16" align="absmiddle" /> **How It Doubles (2×) Your Quota**
+## Instalação Rápida (Windows / macOS / Linux)
 
-Your Google account has **two separate quota pools**: your IDE/CLI quota (Antigravity / API) and your **Gemini Web Agent sandbox (`gemini.google.com/agent`)**. `agx` turns the Web Agent pool into a local & remote MCP server (`4 Carbon`, `effort=max`) so Antigravity can offload heavy architecture, deep research, and code audits to lightweight subagents without burning your primary quota.
+### 1. Instalar o `agx` CLI
 
-<img src="assets/mcp.svg" width="16" height="16" align="absmiddle" /> **Dropdown Model Selection + `flash_lite` Subagent Relay in Antigravity &amp; Claude Code**
+**Windows (PowerShell):**
+```powershell
+New-Item -ItemType Directory -Force -Path "$env:USERPROFILE\.local\bin" | Out-Null
+Copy-Item -Force ".\bin\agx" "$env:USERPROFILE\.local\bin\agx"
+Set-Content -Path "$env:USERPROFILE\.local\bin\agx.cmd" -Value "@echo off`r`npython `"%~dp0agx`" %*" -Encoding Ascii
+agx --help
+```
+*(Certifique-se de que `%USERPROFILE%\.local\bin` esteja no `PATH`.)*
 
-1. **1-Command Subagent Selector (`agx mcp-agent install`)** — Generates `/` dropdown entries directly from the real models on your Google account (Ultra / Pro / Free) and offloads all MCP polling into a tiny ~2K `flash_lite` / `haiku` Subagent so your primary model quota is never burned on polling loops:
-
+**macOS / Linux:**
 ```bash
-agx mcp-agent install                            # Generates `/gemini-web*` dropdown items + `gemini-web*` flash_lite Subagents
-agx config                                       # Optional: configure proxy, multi-account authuser, browser/profile, or tier mapping
+./install.sh
+agx --help
 ```
 
-Type `/gemini-web` in any chat input box and pick directly from the dropdown menu (continuous remote `c_xxx` context is preserved across model switches):
-- `/gemini-web` — Interactive single-select popup listing your account's Gemini Web models &amp; Off switch
-- `/gemini-web-carbon` / `/gemini-web-neon` / `/gemini-web-hydrogen` — 1-click dropdown items dynamically tailored to your account's live models (`flash_lite` Subagent relay)
-- `/gemini-web-off` — Exit Subagent forwarding and return to the host model
+### 2. Autenticar (`agx login`)
+```bash
+agx login
+agx status
+```
+Se o navegador não for detectado automaticamente, copie uma requisição para `gemini.google.com` via DevTools (`Copy -> Copy as cURL`) com o `agx login` aberto.
 
-2. **Or Mount Raw MCP + Delegate via Subagent** (`~/.gemini/config/mcp_config.json`):
+> O `agx` já inicia em **Português (`pt-BR`)** por padrão. Para alternar para outro idioma (`en`, `es`, `fr`, `de`, `ja`, `ko`, `zh-CN`, `zh-TW`): `agx lang <codigo>`.
 
-```json
-{
-  "mcpServers": {
-    "agx": { "command": "agx", "args": ["mcp-serve"] }
+---
+
+## Usando o AGX Desktop (`desktop/`)
+
+O aplicativo desktop em Tauri v2 oferece dois modos integrados na mesma janela:
+
+- **Modo Gateway (`http://127.0.0.1:18080/v1`)**:
+  - Inicia o `agx gateway start --daemon` automaticamente em segundo plano ao abrir.
+  - Streaming SSE em tempo real com painel retrátil **`∴ Thinking`** (`reasoning_content`) e seletor dinâmico de modelos.
+- **Modo MCP Agent (`agx mcp-serve`)**:
+  - Executa `agx mcp-serve` via `stdio` (`PYTHONUTF8=1`, `kill_on_drop(true)`).
+  - Despacha tarefas assíncronas (`agx_task_start`), faz polling em `agx_task_status` e exibe cartões interativos de aprovação **`154`** (`agx_task_reply`).
+- **Menu integrado `Como usar`**: guia rápido dentro do próprio app explicando Gateway, MCP Agent e solução de problemas.
+
+### Pré-requisitos e execução
+- [Rust](https://rustup.rs/), [Node.js](https://nodejs.org/) e `agx` autenticado (`agx login`).
+
+```powershell
+cd desktop
+npm install
+npm run tauri dev                  # Modo desenvolvimento
+npm run tauri build -- --no-bundle # Gera o executável release (src-tauri/target/release/agx-desktop.exe)
+```
+
+---
+
+## Usando como Gateway Local ou Servidor MCP
+
+### Gateway HTTP/SSE (OpenAI / Anthropic / Vertex)
+```bash
+agx gateway start --daemon   # Sobe em http://127.0.0.1:18080/v1
+agx connect --show-secrets   # Exibe Base URL, API Key e modelos disponíveis
+```
+
+### Servidor MCP (`stdio`)
+Registre o servidor `"agx"` no cliente MCP de sua preferência:
+
+- **Antigravity (`~/.gemini/config/mcp_config.json`)**:
+  ```json
+  {
+    "mcpServers": {
+      "agx": {
+        "command": "python",
+        "args": ["C:\\Users\\SEU_USUARIO\\.local\\bin\\agx", "mcp-serve"]
+      }
+    }
   }
-}
-```
+  ```
+- **DeepSeek Harness (`~/.dsh/cordis.patch.yml`)**:
+  ```yaml
+    - id: agx-mcp
+      name: "@deepseek-ai/dsh-mcp-client"
+      disabled: false
+      config:
+        serverName: agx
+        transport: stdio
+        command: python
+        args:
+          - C:\Users\SEU_USUARIO\.local\bin\agx
+          - mcp-serve
+        toolCallTimeoutMs: 300000
+  ```
 
-3. **Subagent Offload Rule** — Paste into Antigravity chat (or save to `.agents/rules/agx-offload.md`):
+---
 
-```markdown
-For deep architecture analysis, second-opinion code reviews, or long research tasks:
-1. Define a subagent with `define_subagent(Name="carbon-web", EnableMCPTools=True, ...)`.
-2. Invoke it with `invoke_subagent(TypeName="carbon-web", Model="flash", ...)` to dispatch the task asynchronously via `agx_task_start` and poll `agx_task_status` (if status is `needs_approval`, ask the user before calling `agx_task_reply(user_confirmed=True)`).
-```
+## Outros Recursos do `agx`
 
-<img src="assets/tailscale.svg" width="16" height="16" align="absmiddle" /> **Public HTTPS MCP via Tailscale Funnel (4 Commands)**
-
-```bash
-./install.sh && agx login                       # Auto-connects local browser + adapts to your account's best model tier!
-agx mcp-http start --daemon --idle-timeout 60   # Local 127.0.0.1:18088 (isolated subpath, zero port conflicts)
-agx mcp-http funnel on                          # Mounts /<192-bit-secret> over HTTPS 443 h2
-agx mcp-http token --ttl 30m                    # Issues 30m self-expiring Bearer token (off: tailscale funnel off)
-```
-
-> Remote Antigravity / Streamable HTTP config (enable `--allow-query-token` first):
-> `{"mcpServers": {"agx-remote": {"url": "https://<device.tailnet.ts.net>/<secret>/mcp?token=<agt1_ttl_token>"}}}`
-
-<img src="assets/vertex.svg" width="16" height="16" align="absmiddle" /> **Select Directly in `/model` &amp; Bottom Model Pickers (OpenAI / Anthropic / Gemini Gateway)**
-
-Want to pick `gemini-4-carbon-max` or `gemini-4-neon-xhigh` straight from your IDE or CLI model selector (like DeepSeek / OpenAI) with full `reasoning_content` streaming and bidirectional local Tool Calling?
-
-```bash
-agx gateway start --daemon                       # Tri-protocol gateway on 127.0.0.1:18080 (auto-avoids busy ports)
-agx connect --show-secrets                       # Print Base URL + API Key for Cursor / Cherry Studio / Cline / Roo Code
-agx connect opencode --write                     # Add agx models directly into OpenCode `/models` (undo: --remove)
-agx connect codex --write                        # Add `[model_providers.agx]` profile to Codex CLI (undo: --remove)
-agx launch claude                                # Isolated Claude Code session where `/model` routes to 4 Carbon / Neon
-agx launch agy                                   # Isolated Antigravity CLI session routed to agx (zero settings.json mutation)
-```
-
-| Protocol Surface | Base URL | Supported Endpoints &amp; Agent Capabilities |
-|---|---|---|
-| **OpenAI Compatible** | `http://127.0.0.1:18080/v1` | `GET /v1/models`, `POST /v1/chat/completions` (`reasoning_content` + `tool_calls`), `POST /v1/responses` (Codex) |
-| **Anthropic Compatible** | `http://127.0.0.1:18080` | `POST /v1/messages` (`thinking` + `signature_delta` + `tool_use` / `tool_result`), `POST /v1/messages/count_tokens` |
-| **Gemini / Vertex AI** | `http://127.0.0.1:18080` | `:generateContent`, `:streamGenerateContent?alt=sse` (`thought` + `functionCall`), `google-genai` SDK |
-
-<img src="assets/gemini.svg" width="16" height="16" align="absmiddle" /> **Terminal TUI &amp; One-Shot CLI**
-
-```bash
-agx                                              # Full-screen TUI (trackpad history scroll + direct mouse drag-to-copy + live tok/s)
-agx resume [keyword]                             # Search & resume 40-200 turns of web history (auto-heals expired Chrome session)
-agx -r https://share.gemini.google/ExAmPlEShArE  # Continue from share short link / URL / c_xxx (add --classic for native scrollback)
-agx chat "Audit @src/mcp_http.py"                # One-shot CLI (@file inlines local text; --output-format json)
-agx lang en                                      # Switch UI language (auto|en|zh-CN|zh-TW|ja|ko|es|fr|de; also --lang / /lang)
-```
-
-| TUI Key / Command | Function |
-|---|---|
-| `Trackpad / ↑↓` / `Option+↑↓` | Smooth history scroll via `DECSET 1007` (keeps left-click drag-to-copy intact) / Cycle input history |
-| `Shift+Tab` / `Ctrl+O` / `Ctrl+Q` | Cycle effort (`auto..max`) / Toggle `∴ Thinking` tree (`expanded/compact/off`) / Instant quit |
-| `Ctrl+P` / `/resume` / `/more [N]` | Answer `151`/`154` cards / Switch web chats / Load up to `200` earlier turns (`/top`, `/bottom`) |
-| `/copy [code\|N]` / `/export` | Copy cleaned reply or N-th code block / Export `0600` Markdown |
-
-**Zero-Trust Public Security**
-
-| Protection | Guarantee |
-|---|---|
-| **192-bit Stealth Path** | Unmatched paths return zero-body `404` with scrubbed `Server` headers (invisible to CT scanners) |
-| **HMAC Scoped TTL Tokens** | `agt1` tokens auto-expire, bind to `readonly` or client `CIDR`, support `revoke <jti>`, and ban master keys in URLs |
-| **Fail2Ban & Origin Guard** | 5 failures ban IP for 15m; cross-origin browser `Origin` headers blocked (`403`) against CSRF / DNS rebinding |
-| **No Arbitrary Shell & `0600`** | Zero local shell execution tools, no `@file` expansion in MCP, human `user_confirmed: true` gate on `154` cards, 60m idle auto-stop, and `0600` storage in `~/.config/agx/` |
+- **TUI no terminal:** execute `agx` para abrir a interface interativa completa (`agx resume` para retomar conversas).
+- **MCP remoto via Tailscale Funnel:** `agx mcp-http start --daemon --idle-timeout 60`, `agx mcp-http funnel on` e `agx mcp-http token --ttl 30m`.
+- **Reempacotar binários após editar `src/`:** `python -B scripts/pack.py`.
