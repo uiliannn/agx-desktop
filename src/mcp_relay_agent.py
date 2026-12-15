@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""agx 轻量 Subagent 极省配额转发插件、下拉直选模型菜单 (`/gemini-web*`) 与 `/agents` 安装器。
+"""Lightweight Subagent quota-saving relay plugin, dropdown model picker (`/gemini-web*`), and `/agents` installer for agx.
 
-核心设计：
-1. **极省主会话配额的 Subagent 隔离转发架构**：
-   - 宿主主会话不再自己在几十万 Token 的大上下文里加载 MCP Schema 或多轮轮询 `agx_task_status`。
-   - 转发与长轮询全部下沉到 `model: flash_lite`（Claude Code 为 `haiku`）的独立轻量 Subagent（`gemini-web`）~2K 极小上下文中执行；
-   - 首轮调用 `invoke_subagent(TypeName="gemini-web", Model="flash_lite", ...)`，子代理将自身 `subagent_id` 写入 `mcp_relays/<session_key>.json`；
-   - 后续轮次 `PreInvocation` 钩子自动把已绑定的 `subagent_id` 注入提示，主会话仅需 1 次 `send_message` 唤醒同一 `idle` 子代理即可接续同一条 Gemini 网页版 `c_xxx` 会话上下文。
-2. **账号自适应下拉模型直选**：
-   - 自动根据当前登录账号 `otAQ7b` 实时拥有的 `available_models` 生成 `/` 下拉菜单项（如 `/gemini-web` 交互单选框、`/gemini-web-carbon`、`/gemini-web-neon`、`/gemini-web-hydrogen` 或账号实际拥有的 `2.5 Pro` 等模型，以及 `/gemini-web-off`），非 Ultra 账号绝不展示无法访问的冗余档位。
+Core design:
+1. **Quota-saving isolated Subagent relay architecture**:
+   - The host main session no longer loads MCP schemas or polls `agx_task_status` repeatedly inside a massive context window.
+   - Forwarding and long polling are offloaded to an isolated lightweight Subagent (`gemini-web`) running on `model: flash_lite` (`haiku` on Claude Code) with a minimal ~2K context;
+   - On the first turn, `invoke_subagent(TypeName="gemini-web", Model="flash_lite", ...)` is called, and the subagent writes its `subagent_id` to `mcp_relays/<session_key>.json`;
+   - On subsequent turns, the `PreInvocation` hook automatically injects the bound `subagent_id` into the prompt so the main session only needs a single `send_message` to wake the same `idle` subagent and continue the same Gemini Web `c_xxx` conversation context.
+2. **Account-adaptive dropdown model picker**:
+   - Automatically generates `/` dropdown items based on the `available_models` owned by the currently logged-in account `otAQ7b` (such as `/gemini-web` interactive radio picker, `/gemini-web-carbon`, `/gemini-web-neon`, `/gemini-web-hydrogen`, or `2.5 Pro` etc. actually available to the account, plus `/gemini-web-off`), never exposing inaccessible tiers to non-Ultra accounts.
 
-依赖要求：仅使用 Python 3 标准库。
+Requirements: Python 3 standard library only.
 """
 
 from __future__ import annotations
@@ -231,7 +231,7 @@ if __name__ == "__main__":
 
 
 def _sanitize_single_line(text: str) -> str:
-    """剥离一切 CR/LF/Tab 控制符为单行空格，防止远端模型元数据破坏 YAML frontmatter 缩进。"""
+    """Strip all CR/LF/Tab control characters into single spaces to prevent remote model metadata from breaking YAML frontmatter indentation."""
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
@@ -242,7 +242,7 @@ def _clean_slug(raw: str) -> str:
 
 
 def build_account_relay_presets(state: dict[str, Any] | None = None) -> list[dict[str, str]]:
-    """按当前账号 `available_models` 动态构造下拉菜单与 Subagent 预设列表（离线时回退标准预设）。"""
+    """Dynamically build dropdown menu and Subagent preset list from the current account's `available_models` (falls back to standard presets offline)."""
     st = state if isinstance(state, dict) else ga.load_state()
     avail = st.get("available_models") if isinstance(st, dict) else None
 
@@ -560,7 +560,7 @@ def _plugin_staging_dir() -> Path:
 
 
 def _build_agent_specs(presets: list[dict[str, str]]) -> list[tuple[str, str, str, str, str, bool]]:
-    """返回 `(agent_name, description, pinned_model, pinned_effort, display_label, is_main_agent)`。"""
+    """Return `(agent_name, description, pinned_model, pinned_effort, display_label, is_main_agent)`."""
     top_label = presets[0]["display"] if presets else "Best Available"
     specs: list[tuple[str, str, str, str, str, bool]] = [
         (
@@ -581,7 +581,7 @@ def _build_agent_specs(presets: list[dict[str, str]]) -> list[tuple[str, str, st
             p["menu_label"],
             True,
         ))
-    # 保留 `gemini-mcp` 兼容入口（支持已配置 `agy --agent gemini-mcp` 的脚本）
+    # Keep `gemini-mcp` compatibility alias (supports scripts configured with `agy --agent gemini-mcp`)
     specs.append((
         "gemini-mcp",
         "Gemini Web MCP Subagent Relay (compatible alias for `gemini-web`; supports live model switching and continuous remote context).",
@@ -599,7 +599,7 @@ def materialize_antigravity_plugin(
     state: dict[str, Any] | None = None,
     agy_model_tier: str = "flash_lite",
 ) -> Path:
-    """生成通过 `agy plugin validate --strict` 校验的账号自适应 `agx-relay` 插件目录。"""
+    """Generate an account-adaptive `agx-relay` plugin directory that passes `agy plugin validate --strict`."""
     st = state if isinstance(state, dict) else ga.load_state()
     presets = build_account_relay_presets(st)
     agent_specs = _build_agent_specs(presets)
@@ -699,7 +699,7 @@ def materialize_antigravity_plugin(
 
 
 def install_antigravity_plugin(plugin_dir: Path, *, state: dict[str, Any] | None = None) -> tuple[bool, str]:
-    """调用 `agy plugin validate --strict` 与 `agy plugin install` 安装插件（自动验证 `flash_lite` 支持）。"""
+    """Run `agy plugin validate --strict` and `agy plugin install` to install the plugin (automatically checks `flash_lite` support)."""
     agy_bin = mb._resolve_real_binary("agy")
     if not agy_bin:
         return False, i18n.tr(f"未在 PATH 中检测到 `agy` CLI；插件包已生成至 {plugin_dir}")
@@ -714,7 +714,7 @@ def install_antigravity_plugin(plugin_dir: Path, *, state: dict[str, Any] | None
     if val_proc.returncode != 0:
         detail_first = f"{val_proc.stdout or ''}\n{val_proc.stderr or ''}".strip()
         if "flash_lite" in detail_first or "invalid model" in detail_first.lower():
-            # 若宿主 CLI 的静态 frontmatter 校验仅放行 `flash`（运行时 invoke_subagent 仍传 Model='flash_lite'），自动兼容重生成
+            # If the host CLI's static frontmatter validator only permits `flash` (runtime invoke_subagent still passes Model='flash_lite'), regenerate compatibly
             materialize_antigravity_plugin(plugin_dir, state=state, agy_model_tier="flash")
             val_proc = subprocess.run(
                 [agy_bin, "plugin", "validate", "--strict", str(plugin_dir)],
@@ -790,7 +790,7 @@ _CLAUDE_HOOK_SCRIPT_NAME = "agx_gemini_web_hook.py"
 
 
 def _merge_claude_user_prompt_hook(settings_path: Path, hook_script_path: Path, *, remove: bool = False) -> bool:
-    """非破坏性合并或移除 Claude Code `settings.json` 中的 `UserPromptSubmit` 转发钩子。"""
+    """Non-destructively merge or remove the `UserPromptSubmit` relay hook in Claude Code `settings.json`."""
     if not settings_path.exists() and remove:
         return False
     data: dict[str, Any] = {}
@@ -848,7 +848,7 @@ def install_claude_code_agents(
     merge_mcp: bool = True,
     state: dict[str, Any] | None = None,
 ) -> list[Path]:
-    """为 Claude Code 安装 `haiku` 轻量 Subagent (`gemini-web*.md`)、下拉斜杠命令与 `UserPromptSubmit` 持久转发钩子。"""
+    """Install lightweight `haiku` Subagents (`gemini-web*.md`), dropdown slash commands, and persistent `UserPromptSubmit` relay hook for Claude Code."""
     st = state if isinstance(state, dict) else ga.load_state()
     presets = build_account_relay_presets(st)
     agent_specs = _build_agent_specs(presets)
@@ -1047,7 +1047,7 @@ def register_mcp_agent_subparser(
     subparsers: argparse._SubParsersAction[Any],
     add_color_fn: Callable[[argparse.ArgumentParser], None],
 ) -> None:
-    """向主 CLI 注册 `mcp-agent` 子命令。"""
+    """Register the `mcp-agent` subcommand on the main CLI."""
     p_ma = subparsers.add_parser(
         "mcp-agent",
         allow_abbrev=False,

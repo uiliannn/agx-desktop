@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Gemini Agent 的 Vertex AI 兼容 HTTP 网关、API Key 管理与协议转换器。
+"""Vertex AI-compatible HTTP gateway, API key manager, and protocol converter for Gemini Agent.
 
-依赖要求：仅使用 Python 3 标准库并复用 `agx_cli.py` 的 BG3 流式核心。
+Dependencies: Python 3 standard library only; reuses the BG3 streaming core from `agx_cli.py`.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ DEFAULT_GW_TIMEOUT = 600
 
 _KEY_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
-# 兼容标准 Vertex AI / Gemini 模型名的默认类别路由映射（若账号实时模型表已存在对应类别，会自动绑定其真实 modeId）
+# Default category routing map compatible with standard Vertex AI / Gemini model names (if the account's live model list already has the matching category, it binds to its real modeId automatically)
 VERTEX_MODEL_ALIASES: dict[str, str] = {
     "gemini-4-carbon": "ultra",
     "gemini-4-neon": "pro",
@@ -90,7 +90,7 @@ _ROUTE_RE = re.compile(
 
 
 class VertexApiError(Exception):
-    """标准 Google Cloud / Vertex AI 错误结构异常。"""
+    """Standard Google Cloud / Vertex AI structured error exception."""
 
     def __init__(self, http_code: int, rpc_status: str, message: str) -> None:
         super().__init__(message)
@@ -125,7 +125,7 @@ def _gw_log_file() -> Path:
 
 
 def generate_vertex_api_key(style: str = "vertex") -> str:
-    """生成高熵 Vertex AI 风格 API Key（vertex: AQ.xxx；aiza: AIzaSy...39位）。"""
+    """Generate a high-entropy Vertex AI-style API key (vertex: AQ.xxx; aiza: AIzaSy...39 chars)."""
     norm = (style or "vertex").strip().lower()
     if norm == "aiza":
         tail = "".join(secrets.choice(_KEY_ALPHABET) for _ in range(33))
@@ -148,7 +148,7 @@ def _new_key_record(name: str = "default", style: str = "vertex", custom_key: st
 
 
 def load_gateway_config() -> dict[str, Any]:
-    """读取本地 Vertex 网关配置，不存在时返回空字典。"""
+    """Load the local Vertex gateway config; returns an empty dict if it does not exist."""
     cfg_path = _gw_config_file()
     if not cfg_path.exists():
         return {}
@@ -160,7 +160,7 @@ def load_gateway_config() -> dict[str, Any]:
 
 
 def build_gateway_urls(cfg: dict[str, Any], actual_port: int | None = None) -> dict[str, str]:
-    """根据网关配置构造完整的 Base URL 与 Vertex AI 各标准端点模板。"""
+    """Construct full Base URL and standard Vertex AI endpoint templates from the gateway config."""
     bind_host = str(cfg.get("host") or DEFAULT_GW_HOST).strip() or DEFAULT_GW_HOST
     display_host = "127.0.0.1" if bind_host in ("0.0.0.0", "::", "") else bind_host
     port = int(actual_port if actual_port is not None else (cfg.get("port") or DEFAULT_GW_PORT))
@@ -196,7 +196,7 @@ def build_gateway_urls(cfg: dict[str, Any], actual_port: int | None = None) -> d
 
 
 def get_primary_api_key(cfg: dict[str, Any]) -> str:
-    """获取当前第一个已启用的网关 API Key。"""
+    """Return the first currently enabled gateway API key."""
     keys = cfg.get("keys")
     if isinstance(keys, list):
         for item in keys:
@@ -206,7 +206,7 @@ def get_primary_api_key(cfg: dict[str, Any]) -> str:
 
 
 def save_gateway_env(cfg: dict[str, Any]) -> None:
-    """写出 0600 权限的 gateway.env（避免设置 GOOGLE_CLOUD_PROJECT 抢占 google-genai API Key 认证）。"""
+    """Write gateway.env with 0600 permissions (avoids setting GOOGLE_CLOUD_PROJECT, which overrides google-genai API key auth)."""
     urls = build_gateway_urls(cfg)
     primary_key = get_primary_api_key(cfg)
     lines = [
@@ -230,7 +230,7 @@ def save_gateway_env(cfg: dict[str, Any]) -> None:
 
 
 def save_gateway_config(cfg: dict[str, Any]) -> None:
-    """以 0600 权限原子保存 gateway_config.json 并同步更新 gateway.env。"""
+    """Atomically save gateway_config.json with 0600 permissions and sync gateway.env."""
     ga.write_secret_file(
         _gw_config_file(),
         json.dumps(cfg, ensure_ascii=False, indent=2) + "\n",
@@ -253,7 +253,7 @@ def ensure_gateway_config(
     custom_key: str = "",
     force_new_key: bool = False,
 ) -> tuple[dict[str, Any], bool, str]:
-    """初始化或更新本地 Vertex 网关配置；返回 (cfg, created_new_key, new_key_value)。"""
+    """Initialize or update local Vertex gateway config; returns (cfg, created_new_key, new_key_value)."""
     cfg = load_gateway_config()
     changed = not cfg
 
@@ -326,7 +326,7 @@ def ensure_gateway_config(
 
 
 def create_api_key(name: str = "", style: str = "vertex", custom_key: str = "") -> tuple[dict[str, Any], dict[str, Any]]:
-    """创建一个新的 Vertex AI 网关 API Key 并立即持久化。"""
+    """Create a new Vertex AI gateway API key and persist it immediately."""
     cfg, _, _ = ensure_gateway_config()
     rec = _new_key_record(name=name or f"key-{len(cfg.get('keys', [])) + 1}", style=style, custom_key=custom_key)
     cfg.setdefault("keys", []).append(rec)
@@ -336,7 +336,7 @@ def create_api_key(name: str = "", style: str = "vertex", custom_key: str = "") 
 
 
 def rotate_api_key(style: str = "vertex", keep_old: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
-    """轮换主 API Key（默认禁用旧 Key，传 keep_old=True 可平滑过渡）。"""
+    """Rotate the primary API key (disables the old key by default; pass keep_old=True for graceful transition)."""
     cfg, _, _ = ensure_gateway_config()
     if not keep_old:
         for item in cfg.get("keys", []):
@@ -350,7 +350,7 @@ def rotate_api_key(style: str = "vertex", keep_old: bool = False) -> tuple[dict[
 
 
 def revoke_api_key(identifier: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """按 Key ID、名称或前缀（至少 6 字符）优先吊销仍处于启用状态的 API Key。"""
+    """Revoke an API key by key ID, name, or prefix (at least 6 chars), prioritizing still-enabled keys."""
     cfg = load_gateway_config()
     target = (identifier or "").strip()
     if not target or not isinstance(cfg.get("keys"), list):
@@ -381,7 +381,7 @@ def revoke_api_key(identifier: str) -> tuple[dict[str, Any], dict[str, Any] | No
 
 
 def verify_api_key(candidate: str, cfg: dict[str, Any]) -> bool:
-    """常量时间比对客户端提交的 API Key 是否属于已启用密钥。"""
+    """Constant-time check whether a client-supplied API key matches an enabled key."""
     cand = (candidate or "").strip()
     if not cand:
         return False
@@ -414,7 +414,7 @@ def build_vertex_model_catalog(
     location: str = "",
     use_mldev_names: bool = False,
 ) -> list[dict[str, Any]]:
-    """构造标准 Vertex AI / Gemini API 兼容的模型元数据列表。"""
+    """Build a standard Vertex AI / Gemini API-compatible model metadata list."""
     avail = state.get("available_models", [])
     if not isinstance(avail, list):
         avail = []
@@ -466,7 +466,7 @@ def build_vertex_model_catalog(
         if slug:
             _append_entry(slug, disp or slug, desc, mode_id=mid, cat=cat)
 
-    # 补充标准 Vertex AI 兼容别名（仅在账号未同步或确实拥有对应类别，或兼容通用 2.5 API 客户端时附带）
+    # Append standard Vertex AI compatibility aliases (only when the account is unsynced, owns the matching category, or for generic 2.5 API client compatibility)
     owned_cats = {
         str(r.get("mode_category") or "").strip()
         for r in avail
@@ -492,7 +492,7 @@ def build_vertex_model_catalog(
 
 
 def strip_model_resource_prefix(raw_model: str) -> str:
-    """从 Vertex/MLDev 资源路径中提取裸模型标识（支持 projects/.../publishers/google/models/{m}）。"""
+    """Extract the bare model identifier from a Vertex/MLDev resource path (supports projects/.../publishers/google/models/{m})."""
     m = urllib.parse.unquote((raw_model or "").strip()).strip("/")
     if "/models/" in m:
         m = m.rsplit("/models/", 1)[1]
@@ -506,13 +506,13 @@ def resolve_vertex_model(
     state: dict[str, Any],
     default_model: str = "",
 ) -> tuple[str, str, str]:
-    """将 Vertex 请求中的模型名解析为 (bg3_model_arg, mode_id, canonical_model_version)。"""
+    """Resolve a model name from a Vertex request into (bg3_model_arg, mode_id, canonical_model_version)."""
     cleaned = strip_model_resource_prefix(raw_model)
     if not cleaned:
         cleaned = default_model or ga.get_effective_defaults(state)["model"]
     low = re.sub(r"[\s_]+", "-", cleaned.lower())
 
-    # 1. 优先匹配账号实时 available_models 生成的 Vertex slug（保证精准命中账号真实 modeId）
+    # 1. Match Vertex slugs generated from the account's live available_models first (ensures exact hit on the account's real modeId)
     avail = state.get("available_models", [])
     if isinstance(avail, list):
         for rec in avail:
@@ -525,7 +525,7 @@ def resolve_vertex_model(
                 cat_enum, _, resolved_id = ga.resolve_model_spec(mid or disp, "", state)
                 return (mid or disp), resolved_id, (slug or cleaned)
 
-    # 2. 尝试直接解析或去掉 gemini- 前缀解析（如 gemini-4-carbon -> 4-carbon / carbon）
+    # 2. Try direct resolution or stripping the gemini- prefix (e.g., gemini-4-carbon -> 4-carbon / carbon)
     candidates = [cleaned]
     if low.startswith("gemini-"):
         candidates.append(low.removeprefix("gemini-"))
@@ -550,7 +550,7 @@ def resolve_vertex_model(
 
 
 def estimate_tokens(text: str) -> int:
-    """确定性轻量 Token 估算器（CJK 字符按 1 token，英文/符号按 4 字符约 1 token）。"""
+    """Deterministic lightweight token estimator (1 token per CJK char; ~1 token per 4 ASCII/symbol chars)."""
     if not text:
         return 0
     cjk_count = 0
@@ -570,7 +570,7 @@ def estimate_tokens(text: str) -> int:
 
 
 def _extract_parts_text(parts: Any, *, skip_thoughts: bool = True) -> str:
-    """提取 Vertex AI Content.parts 中的文本，兼容 text/* inlineData，显式拒绝二进制媒体防静默丢失。"""
+    """Extract text from Vertex AI Content.parts; supports text/* inlineData and explicitly rejects binary media to prevent silent loss."""
     if isinstance(parts, str):
         return parts
     if not isinstance(parts, list):
@@ -629,7 +629,7 @@ def vertex_contents_to_prompt(
     *,
     tool_directive: str = "",
 ) -> str:
-    """将 Vertex AI 请求体 (systemInstruction + contents + generationConfig + tools) 转换为发往 BG3 的提示词。"""
+    """Convert a Vertex AI request body (systemInstruction + contents + generationConfig + tools) into a prompt for BG3."""
     if not isinstance(body, dict):
         raise VertexApiError(400, "INVALID_ARGUMENT", "Request body must be a JSON object.")
 
@@ -722,7 +722,7 @@ def extract_vertex_thinking_options(
     default_effort: str = "",
     header_effort: str = "",
 ) -> tuple[str, bool]:
-    """从 generationConfig.thinkingConfig 与请求头解析 (bg3_effort, include_thoughts)。"""
+    """Parse (bg3_effort, include_thoughts) from generationConfig.thinkingConfig and request headers."""
     gen_cfg = body.get("generationConfig") or body.get("generation_config") or {}
     t_cfg = (gen_cfg.get("thinkingConfig") or gen_cfg.get("thinking_config") or {}) if isinstance(gen_cfg, dict) else {}
     include_thoughts = False
@@ -777,7 +777,7 @@ def extract_vertex_thinking_options(
 
 
 def extract_stop_sequences(body: dict[str, Any]) -> list[str]:
-    """提取 generationConfig.stopSequences 列表。"""
+    """Extract the generationConfig.stopSequences list."""
     gen_cfg = body.get("generationConfig") or body.get("generation_config") or {}
     if not isinstance(gen_cfg, dict):
         return []
@@ -788,7 +788,7 @@ def extract_stop_sequences(body: dict[str, Any]) -> list[str]:
 
 
 class StopSequenceFilter:
-    """增量流式 stopSequences 检测与安全截断缓冲器（支持跨分片边界匹配）。"""
+    """Incremental streaming stopSequences detector and safe truncation buffer (supports cross-chunk boundary matching)."""
 
     def __init__(self, stop_sequences: list[str]) -> None:
         self.stops = [s for s in stop_sequences if s]
@@ -834,7 +834,7 @@ class StopSequenceFilter:
 
 
 class IncrementalFrameDeltaTracker:
-    """将 BG3 累积/修订快照帧精确转换为 Vertex AI 所需的增量 text/thought 分片。"""
+    """Convert BG3 cumulative/revised snapshot frames accurately into incremental text/thought chunks for Vertex AI."""
 
     def __init__(self) -> None:
         self.emitted_text = ""
@@ -843,7 +843,7 @@ class IncrementalFrameDeltaTracker:
 
     @staticmethod
     def _diff_revised_text(prev: str, curr: str) -> str:
-        """当前缀发生 AST 标点/格式修订时，用尾部锚点定位真正新增后缀，避免整段丢弃或重复。"""
+        """Locate the true newly appended suffix using a tail anchor when the prefix undergoes AST punctuation/formatting revisions, avoiding full drops or duplicates."""
         if not curr:
             return ""
         if not prev:
@@ -851,7 +851,7 @@ class IncrementalFrameDeltaTracker:
         if curr.startswith(prev):
             return curr[len(prev) :]
 
-        # 优先在 prev 尾部取非空滑动锚点，在 curr 对应位置附近寻找匹配
+        # Prefer taking a non-empty sliding anchor at the tail of prev and searching near the corresponding position in curr
         search_start = max(0, len(prev) - 48)
         for win in (24, 16, 10, 6, 4):
             if len(prev) >= win:
@@ -861,7 +861,7 @@ class IncrementalFrameDeltaTracker:
                     if pos != -1:
                         return curr[pos + win :]
 
-        # 锚点本身也被修订时，若新文本更长则按长度差发出尾部增量
+        # When the anchor itself is revised and the new text is longer, emit the trailing delta by length difference
         if len(curr) > len(prev):
             return curr[len(prev) :]
         return ""
@@ -876,7 +876,7 @@ class IncrementalFrameDeltaTracker:
                 thought_delta_parts.append(joined)
                 self.emitted_thought = joined
             elif len(raw_thoughts) >= len(self.thought_slots):
-                # 累积帧模式：仅对末尾活跃槽位发增量，对新增槽位追加，不乱序重发已修订的旧槽位
+                # Cumulative frame mode: emit deltas only for the last active slot and append new slots without re-emitting revised older slots out of order
                 last_idx = len(self.thought_slots) - 1
                 for idx, item_s in enumerate(raw_thoughts):
                     if idx < last_idx:
@@ -896,7 +896,7 @@ class IncrementalFrameDeltaTracker:
                             self.emitted_thought += sep + item_s
                             self.thought_slots.append(item_s)
             else:
-                # 单条增量下发模式（每帧仅带当前新 thought）
+                # Single-delta delivery mode (each frame carries only the current new thought)
                 for item_s in raw_thoughts:
                     if item_s in self.thought_slots:
                         continue
@@ -938,7 +938,7 @@ def build_vertex_generate_response(
     finish_reason: str | None = None,
     usage_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """组装完全符合 Vertex AI GenerateContentResponse 契约的 JSON 字典。"""
+    """Assemble a JSON dict strictly conforming to the Vertex AI GenerateContentResponse contract."""
     candidate: dict[str, Any] = {
         "content": {
             "role": "model",
@@ -961,7 +961,7 @@ def build_vertex_generate_response(
 
 
 def build_usage_metadata(prompt_text: str, answer_text: str, thought_text: str = "") -> dict[str, Any]:
-    """构造 Vertex AI usageMetadata 对象。"""
+    """Construct a Vertex AI usageMetadata object."""
     p_tok = estimate_tokens(prompt_text)
     c_tok = estimate_tokens(answer_text)
     t_tok = estimate_tokens(thought_text) if thought_text else 0
@@ -976,7 +976,7 @@ def build_usage_metadata(prompt_text: str, answer_text: str, thought_text: str =
 
 
 def map_upstream_error_to_vertex(result: dict[str, Any]) -> VertexApiError:
-    """将 BG3 上游失败结果映射为标准 Google RPC / Vertex AI 错误。"""
+    """Map an upstream BG3 failure result to a standard Google RPC / Vertex AI error."""
     if result.get("timed_out"):
         return VertexApiError(504, "DEADLINE_EXCEEDED", "Upstream Gemini Agent request timed out.")
     if result.get("cancelled"):
@@ -1012,7 +1012,7 @@ def map_upstream_error_to_vertex(result: dict[str, Any]) -> VertexApiError:
 
 
 def parse_vertex_route(raw_path: str) -> dict[str, Any] | None:
-    """解析 OpenAI / Anthropic / Vertex AI / Express Mode / Gemini API URL 路径为标准化路由信息。"""
+    """Parse an OpenAI / Anthropic / Vertex AI / Express Mode / Gemini API URL path into normalized route info."""
     path = urllib.parse.urlsplit(raw_path).path
     if len(path) > 1 and path.endswith("/"):
         path = path.rstrip("/")
@@ -1051,7 +1051,7 @@ def parse_vertex_route(raw_path: str) -> dict[str, Any] | None:
             "publisher": publisher,
         }
 
-    # 检查 :generateContent / :streamGenerateContent / :countTokens
+    # Check :generateContent / :streamGenerateContent / :countTokens
     if ":" in model_and_action:
         model_part, action = model_and_action.rsplit(":", 1)
         return {
@@ -1075,7 +1075,7 @@ def parse_vertex_route(raw_path: str) -> dict[str, Any] | None:
 
 
 class _LiveRuntimeStore:
-    """按文件 (mtime_ns, ino, size) 指纹热重载 cookie.txt、session_state.json 与 gateway_config.json（线程安全）。"""
+    """Thread-safe hot-reloader for cookie.txt, session_state.json, and gateway_config.json keyed by (mtime_ns, ino, size) fingerprints."""
 
     def __init__(self, initial_cfg: dict[str, Any]) -> None:
         self._lock = threading.RLock()
@@ -1144,7 +1144,7 @@ class _LiveRuntimeStore:
 
 
 class VertexThreadingHTTPServer(http.server.ThreadingHTTPServer):
-    """带运行时上下文与热重载能力的并发 Vertex AI HTTP 服务器。"""
+    """Concurrent Vertex AI HTTP server with runtime context and hot-reload support."""
 
     allow_reuse_address = True
     daemon_threads = True
@@ -1179,7 +1179,7 @@ class VertexThreadingHTTPServer(http.server.ThreadingHTTPServer):
         super().__init__(server_address, VertexGatewayRequestHandler)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
-        """静默吞掉客户端断连类异常，避免 socketserver 默认打印 traceback 污染 TUI 或终端。"""
+        """Silently swallow client disconnect exceptions to prevent socketserver's default traceback from polluting the TUI or terminal."""
         _, exc_val, _ = sys.exc_info()
         if isinstance(exc_val, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError)):
             return
@@ -1206,13 +1206,13 @@ class VertexThreadingHTTPServer(http.server.ThreadingHTTPServer):
 
 
 class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
-    """处理所有 Vertex AI / Express Mode / Gemini API HTTP 请求。"""
+    """Handle all Vertex AI / Express Mode / Gemini API HTTP requests."""
 
     protocol_version = "HTTP/1.1"
     server: VertexThreadingHTTPServer  # type: ignore[assignment]
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        # 禁止向 stdout/stderr 打印默认日志，避免干扰 TUI 或结构化日志输出
+        # Suppress default logging to stdout/stderr to avoid interfering with the TUI or structured log output
         return
 
     def _add_cors_headers(self) -> None:
@@ -1282,7 +1282,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             )
 
     def _read_json_body(self) -> dict[str, Any]:
-        max_bytes = 20 * 1024 * 1024  # 20 MB 防护上限
+        max_bytes = 20 * 1024 * 1024  # 20 MB safety limit
         te = (self.headers.get("Transfer-Encoding") or "").lower()
         if "chunked" in te:
             chunks: list[bytes] = []
@@ -1388,7 +1388,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
                 )
                 return
 
-            # 所有业务端点强制 API Key 鉴权
+            # Enforce API key authentication on all operational endpoints
             self._check_auth(query_params, cfg)
             cookie_str, state = self.server.runtime_store.get_auth_and_state()
 
@@ -1443,7 +1443,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
                 )
                 action_label = "listModels"
                 if use_mldev:
-                    # 统一兼容 OpenAI (`/v1/models` -> {object:"list", data:[...]}), Anthropic (`data`, `has_more`) 与 Gemini (`models`)
+                    # Unified compatibility across OpenAI (/v1/models -> {object:"list", data:[...]}), Anthropic (data, has_more), and Gemini (models)
                     payload = mb.build_unified_models_payload(models, state)
                     payload["publisherModels"] = models
                     self._send_json(200, payload)
@@ -1677,7 +1677,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
 
     @staticmethod
     def _upstream_failed(result: dict[str, Any]) -> bool:
-        """判断上游结果是否失败（含中途出错截断：存在 errors 且未正常 COMPLETED，或末阶段为 FAILED）。"""
+        """Determine whether the upstream result failed (including mid-stream error truncation: errors present without COMPLETED, or final stage is FAILED)."""
         if not result.get("ok"):
             return True
         summary = result.get("summary") or {}
@@ -1875,7 +1875,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             return 499
 
         upstream_failed = self._upstream_failed(result) and not stop_filter.stopped
-        # 若尚未提交 HTTP 200 头就失败，返回真正的 Vertex HTTP 错误码与 JSON 错误体
+        # If it fails before HTTP 200 headers are committed, return the true Vertex HTTP status code and JSON error body
         if not headers_committed and upstream_failed:
             raise map_upstream_error_to_vertex(result)
 
@@ -2085,7 +2085,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, payload)
             return 200
 
-        # SSE 流式模式
+        # SSE streaming mode
         use_chunked = self.request_version >= "HTTP/1.1"
         tracker = IncrementalFrameDeltaTracker()
         stop_filter = StopSequenceFilter(prep["stop_sequences"])
@@ -2403,7 +2403,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, _build_full_response_payload(v1 + v2, thought_text, c1 + c2))
             return 200
 
-        # OpenAI Responses SSE 流式模式
+        # OpenAI Responses SSE streaming mode
         use_chunked = self.request_version >= "HTTP/1.1"
         tracker = IncrementalFrameDeltaTracker()
         stop_filter = StopSequenceFilter(prep["stop_sequences"])
@@ -2751,7 +2751,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(200, payload)
             return 200
 
-        # Anthropic SSE 流式模式
+        # Anthropic SSE streaming mode
         use_chunked = self.request_version >= "HTTP/1.1"
         tracker = IncrementalFrameDeltaTracker()
         stop_filter = StopSequenceFilter(prep["stop_sequences"])
@@ -3037,7 +3037,7 @@ class VertexGatewayRequestHandler(http.server.BaseHTTPRequestHandler):
 
 
 class VertexGatewayController:
-    """可嵌入 TUI 或 CLI 前台运行的本地 Vertex AI 网关生命周期控制器。"""
+    """Lifecycle controller for the local Vertex AI gateway, embeddable in the TUI or runnable in the CLI foreground."""
 
     def __init__(self, on_log: Callable[[dict[str, Any]], None] | None = None) -> None:
         self._lock = threading.RLock()
@@ -3158,7 +3158,7 @@ class VertexGatewayController:
 
 
 def probe_gateway_health(base_url: str, timeout: float = 0.4) -> dict[str, Any] | None:
-    """无侵入探测本地端口上是否已有运行中的 Vertex 网关实例。"""
+    """Non-intrusively probe whether a Vertex gateway instance is already running on a local port."""
     url = f"{base_url.rstrip('/')}/health"
     req = urllib.request.Request(url, method="GET")
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -3189,7 +3189,7 @@ def render_vertex_snippets(
     show_secrets: bool = False,
     actual_port: int | None = None,
 ) -> str:
-    """生成可直接运行的官方 Vertex AI 格式调用示例（curl / Python google-genai / Node / env）。"""
+    """Generate runnable official Vertex AI-format invocation examples (curl / Python google-genai / Node / env)."""
     urls = build_gateway_urls(cfg, actual_port=actual_port)
     raw_key = get_primary_api_key(cfg)
     key_display = raw_key if show_secrets else (ga.mask_secret(raw_key, False) if raw_key else "${GOOGLE_API_KEY}")
@@ -3323,7 +3323,7 @@ def handle_inline_gateway_command(
     state: dict[str, Any] | None = None,
     pal: ga.AnsiPalette | None = None,
 ) -> str:
-    """供经典 REPL 内联调用的 /gw 命令（查看配置、初始化、生成/轮换 Key、输出代码片段）。"""
+    """Inline /gw command for the classic REPL (inspect config, initialize, generate/rotate keys, print code snippets)."""
     parts = ga.shlex.split(arg_text) if arg_text.strip() else []
     sub = parts[0].lower() if parts else "status"
     st = state if state is not None else ga.load_state()
@@ -3411,7 +3411,7 @@ def _is_pid_alive(pid: int) -> bool:
 
 
 def _is_gateway_pid(pid: int) -> bool:
-    """检查目标 PID 是否属于本工具的 Vertex 网关进程（防止 PID 复用误杀无关进程）。"""
+    """Verify whether the target PID belongs to this tool's Vertex gateway process (prevents killing an unrelated process due to PID reuse)."""
     if sys.platform == "win32":
         if not _is_pid_alive(pid):
             return False
@@ -3488,7 +3488,7 @@ def _cmd_gw_init(args: argparse.Namespace) -> int:
 
 
 def _is_tcp_port_bindable(host: str, port: int) -> bool:
-    """无侵入探测本地 TCP 端口是否空闲可绑定（兼容 macOS 下对 0.0.0.0 已有监听的检测）。"""
+    """Non-intrusively probe whether a local TCP port is free and bindable (compatible with macOS detection of existing 0.0.0.0 listeners)."""
     p_int = int(port)
     probe_targets: list[tuple[int, str]] = []
     if ":" in host:
@@ -3522,7 +3522,7 @@ def _is_tcp_port_bindable(host: str, port: int) -> bool:
 
 
 def pick_free_gateway_port(host: str, preferred: int = DEFAULT_GW_PORT) -> int:
-    """当默认端口被非 agx 进程（如 SSH 隧道）占用时，自动挑选邻近空闲端口（避开 MCP HTTP 端口）。"""
+    """Automatically pick an adjacent free port when the default port is occupied by a non-agx process (e.g. an SSH tunnel), avoiding the MCP HTTP port."""
     ucfg = ga._load_user_cfg()
     mcp_p = int(((ucfg.get("mcp_http") or {}).get("port")) or 18088)
     candidates = [preferred] + [p for p in range(18081, 18100) if p not in (preferred, mcp_p)]
@@ -3847,7 +3847,7 @@ def register_gateway_subparser(
     subparsers: argparse._SubParsersAction[Any],
     add_color_fn: Callable[[argparse.ArgumentParser], None],
 ) -> None:
-    """向主 CLI 注册 `gateway`（别名 `gw` / `serve`）子命令树。"""
+    """Register the `gateway` (aliases `gw` / `serve`) subcommand tree with the main CLI."""
     p_gw = subparsers.add_parser(
         "gateway",
         aliases=["gw", "serve"],

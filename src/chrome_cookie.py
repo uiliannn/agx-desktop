@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""零第三方依赖的本地 Chromium/Chrome `.google.com` 会话自动提取与 1061 过期无感续期模块。
+"""Zero-dependency local Chromium/Chrome `.google.com` session extractor and seamless 1061 expiration auto-renewal module.
 
-安全与隐私边界契约：
-1. 严格最小范围查询：SQL 语句硬编码仅查询 `.google.com` / `gemini.google.com` 域名下的 Google 登录态白名单键，
-   物理上绝不读取或解密任何其他网站的 Cookie。
-2. 零锁库与实时 WAL 读取：将 `Cookies` 连同 `Cookies-wal` / `Cookies-shm` 复制到 0700 临时目录只读打开，
-   既不阻塞运行中的浏览器，又能读取浏览器刚轮换写入 WAL 的最新 `__Secure-1PSIDTS`。
-3. 零第三方 Python 依赖：macOS 使用系统 Keychain (`security`) + `libSystem.B.dylib` (`CCCrypt`) 纯内存 AES-128-CBC 解密；
-   Linux 支持 `secret-tool` (`v11`) 与默认 `peanuts` (`v10`) + `openssl` 解密；精确剥离 Chromium v24+ 的 32 字节域名 SHA-256 头。
+Security and privacy contract:
+1. Strictly minimal query scope: SQL queries are hardcoded to select only whitelisted Google auth cookie keys under
+   `.google.com` / `gemini.google.com`, and physically never read or decrypt cookies from any other site.
+2. Lock-free live WAL reading: copies `Cookies` along with `Cookies-wal` / `Cookies-shm` into a 0700 temp directory
+   and opens read-only, avoiding blocking the running browser while reading freshly rotated `__Secure-1PSIDTS` in WAL.
+3. Zero third-party Python dependencies: macOS uses system Keychain (`security`) + `libSystem.B.dylib` (`CCCrypt`)
+   for in-memory AES-128-CBC decryption; Linux supports `secret-tool` (`v11`) and default `peanuts` (`v10`) +
+   `openssl` decryption; accurately strips the 32-byte domain SHA-256 prefix introduced in Chromium v24+.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ from typing import Any
 
 import i18n
 
-# 严格限定的 Google / Gemini 会话白名单 Cookie 键名（绝不读取任何无关 Cookie）
+# Strictly scoped whitelist of Google / Gemini session cookie names (never reads unrelated cookies)
 GOOGLE_COOKIE_WHITELIST: tuple[str, ...] = (
     "__Secure-1PSID",
     "__Secure-3PSID",
@@ -63,7 +64,7 @@ ALLOWED_GOOGLE_HOSTS: tuple[str, ...] = (
 
 CORE_REQUIRED_KEYS = frozenset({"__Secure-1PSID", "SAPISID"})
 
-# 支持的 Chromium 内核浏览器目录与钥匙串服务名映射
+# Supported Chromium-based browser directories and Keychain service name mappings
 MACOS_BROWSERS: dict[str, tuple[str, str, str]] = {
     "chrome": ("~/Library/Application Support/Google/Chrome", "Chrome Safe Storage", "Chrome"),
     "canary": ("~/Library/Application Support/Google/Chrome Canary", "Chrome Safe Storage", "Chrome"),
@@ -90,7 +91,7 @@ def is_supported_platform() -> bool:
 
 
 def _aes128_cbc_decrypt_macos_cc(key: bytes, iv: bytes, ciphertext: bytes) -> bytes | None:
-    """使用 macOS 原生 libSystem CommonCrypto CCCrypt 在内存中直接完成 AES-128-CBC + PKCS7 解密。"""
+    """Perform in-memory AES-128-CBC + PKCS7 decryption using macOS native libSystem CommonCrypto CCCrypt."""
     if sys.platform != "darwin":
         return None
     try:
@@ -125,12 +126,12 @@ def _aes128_cbc_decrypt_macos_cc(key: bytes, iv: bytes, ciphertext: bytes) -> by
 
 
 def _aes128_cbc_decrypt_openssl(key: bytes, iv: bytes, ciphertext: bytes) -> bytes | None:
-    """通用 POSIX 兜底：通过系统 openssl 解密（密钥经环境变量传递，避免暴露在进程命令行）。"""
+    """Generic POSIX fallback: decrypt via system openssl (pass keys via env vars to avoid exposing them on the command line)."""
     env = dict(os.environ)
     env["_AGX_K_HEX"] = key.hex()
     env["_AGX_IV_HEX"] = iv.hex()
     try:
-        # 注意 openssl -K/-iv 需传 hex；若在无 CommonCrypto 的 Linux 上运行，单次短进程很快结束
+        # Note: openssl -K/-iv expect hex; on Linux without CommonCrypto this short-lived subprocess exits quickly
         proc = subprocess.run(
             ["openssl", "enc", "-aes-128-cbc", "-d", "-K", key.hex(), "-iv", iv.hex()],
             input=ciphertext,
@@ -156,7 +157,7 @@ def _aes128_cbc_decrypt(key: bytes, ciphertext: bytes) -> bytes | None:
 
 
 def _get_macos_keychain_secret(service: str, account: str) -> str:
-    """读取 macOS Keychain 中的浏览器 Safe Storage 主密码（首次调用触发系统原生授权框）。"""
+    """Read the browser Safe Storage master password from macOS Keychain (first call triggers native system prompt)."""
     proc: subprocess.CompletedProcess[str] | None = None
     for idx, cmd in enumerate((
         ["security", "find-generic-password", "-w", "-s", service, "-a", account],
@@ -182,7 +183,7 @@ def _get_macos_keychain_secret(service: str, account: str) -> str:
 
 
 def _derive_browser_keys(browser: str) -> dict[str, bytes]:
-    """返回 {'v10': key_bytes, 'v11': key_bytes} 派生密钥字典。"""
+    """Return derived key dictionary `{'v10': key_bytes, 'v11': key_bytes}`."""
     b_key = browser.lower().strip()
     if sys.platform == "darwin":
         if b_key not in MACOS_BROWSERS:
@@ -241,7 +242,7 @@ def _browser_user_data_dir(browser: str) -> Path:
 
 
 def discover_browser_profiles(browser: str = "chrome") -> list[dict[str, Any]]:
-    """发现指定浏览器下所有包含 Cookies 数据库的 Profile 目录及显示元数据。"""
+    """Discover all Profile directories containing a Cookies database and display metadata for the given browser."""
     root = _browser_user_data_dir(browser)
     if not root.is_dir():
         return []
@@ -287,12 +288,12 @@ def discover_browser_profiles(browser: str = "chrome") -> list[dict[str, Any]]:
 
 
 def _strip_chromium_domain_prefix(plaintext: bytes, host_key: str, meta_version: int) -> str:
-    """精确剥除 Chromium Cookie DB v24+ 在明文前附加的 32 字节 SHA-256(host_key) 前缀。"""
+    """Accurately strip the 32-byte SHA-256(host_key) prefix prepended to plaintext in Chromium Cookie DB v24+."""
     expected_hash = hashlib.sha256(host_key.encode("utf-8")).digest()
     if len(plaintext) >= 32 and plaintext[:32] == expected_hash:
         plaintext = plaintext[32:]
     elif meta_version >= 24 and len(plaintext) > 32:
-        # 兜底：若前 32 字节含不可打印字节而 32 字节之后全部为合法 ASCII Cookie 字符
+        # Fallback: if the first 32 bytes contain non-printable bytes while bytes after 32 are all valid ASCII cookie chars
         head, tail = plaintext[:32], plaintext[32:]
         if any(b < 0x20 or b > 0x7E for b in head) and all(0x20 <= b <= 0x7E for b in tail):
             plaintext = tail
@@ -300,7 +301,7 @@ def _strip_chromium_domain_prefix(plaintext: bytes, host_key: str, meta_version:
 
 
 def _extract_profile_google_cookies(db_path: Path, keys: dict[str, bytes]) -> tuple[dict[str, str], int]:
-    """从单个 Profile 的 Cookies (+ -wal/-shm) 快照中解密 `.google.com` 白名单会话 Cookie。"""
+    """Decrypt `.google.com` whitelisted session cookies from a single Profile's Cookies (+ -wal/-shm) snapshot."""
     with tempfile.TemporaryDirectory(prefix="agx_cdb_") as td:
         td_p = Path(td)
         os.chmod(td_p, 0o700)
@@ -360,7 +361,7 @@ def _extract_profile_google_cookies(db_path: Path, keys: dict[str, bytes]) -> tu
 
 
 def _profile_has_google_cookie_rows(db_path: Path) -> bool:
-    """零钥匙串开销的快速 SQLite 预检：确认该浏览器 Profile 是否确实存在 `.google.com` 核心登录态行，避免对未登录浏览器弹出系统钥匙串授权框。"""
+    """Zero-keychain-overhead SQLite preflight: check if the browser Profile has `.google.com` core login rows, avoiding Keychain prompts for signed-out browsers."""
     with tempfile.TemporaryDirectory(prefix="agx_cprobe_") as td:
         td_p = Path(td)
         os.chmod(td_p, 0o700)
@@ -393,7 +394,7 @@ def scan_chrome_google_sessions(
     browser: str = "auto",
     profile: str | None = None,
 ) -> list[dict[str, Any]]:
-    """扫描本地浏览器各 Profile 中有效的 Google 登录态 Cookie，支持 `browser='auto'` 自动跨已安装的 Chromium 浏览器零打扰探测。"""
+    """Scan local browser profiles for valid Google login cookies; supports `browser='auto'` for quiet probing across installed Chromium browsers."""
     b_req = (browser or "auto").strip().lower()
     all_browsers = list(MACOS_BROWSERS if sys.platform == "darwin" else LINUX_BROWSERS)
     if b_req == "auto":
@@ -423,7 +424,7 @@ def scan_chrome_google_sessions(
                 continue
         matched_any_profile = True
 
-        # 仅在 SQLite 确实含有 `.google.com` 核心登录行时才请求系统钥匙串解密密钥
+        # Only request the system Keychain decryption key if SQLite actually contains core `.google.com` login rows
         eligible_profs = [p for p in profs if _profile_has_google_cookie_rows(p["db_path"])]
         if not eligible_profs:
             if b_req != "auto" and b_cand == b_req and b_req != "chrome":
@@ -457,7 +458,7 @@ def scan_chrome_google_sessions(
                 "has_ts": has_ts,
                 "latest_access_utc": latest_us,
             })
-        # 若首个拥有有效登录态的浏览器已产出结果，立即返回，不触发其他浏览器的钥匙串弹窗
+        # Return immediately once the first browser with valid login state yields results, avoiding Keychain prompts for other browsers
         if results:
             break
 
@@ -479,7 +480,7 @@ def bootstrap_chrome_login(
     quiet: bool = False,
     auto_refresh: bool | None = None,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """一键扫描本地浏览器 `.google.com` 登录态并执行首次同步与绑定（默认读取 config.json auth 配置）。"""
+    """One-step scan of local browser `.google.com` login state to perform initial sync and binding (reads config.json auth settings by default)."""
     if not is_supported_platform():
         return False, "", {}
     import agx_cli as ga
@@ -538,7 +539,7 @@ def bootstrap_chrome_login(
 
 
 def try_auto_refresh_from_chrome(state: dict[str, Any]) -> tuple[bool, str, dict[str, Any]]:
-    """当请求遇到 1061 会话轮换过期且当前绑定了 Chrome 来源时，自动从本地 Chrome 刷新一次 Cookie 与 XSRF。"""
+    """Automatically refresh cookies and XSRF once from local Chrome when a request hits 1061 session rotation expiry while bound to a Chrome source."""
     global _LAST_AUTO_REFRESH_TS
     if not is_supported_platform():
         return False, "", state
@@ -595,7 +596,7 @@ def refresh_or_bootstrap_session(
     *,
     allow_interactive_bootstrap: bool = False,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """统一会话自愈入口：已绑定 Chrome 时无感刷新；未绑定但在交互终端时尝试首次扫描绑定本机 Chrome。"""
+    """Unified session self-healing entrypoint: seamlessly refresh when bound to Chrome; otherwise scan and bind local Chrome if in an interactive terminal."""
     if not is_supported_platform():
         return False, "", state
     src = state.get("cookie_source")

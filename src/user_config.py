@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""agx 统一用户配置中心（`~/.config/agx/config.json` + `AGX_*` 环境变量覆盖 + `agx config` 命令）。
+"""Unified user configuration center for agx (`~/.config/agx/config.json` + `AGX_*` env overrides + `agx config` command).
 
-设计目标：
-- 将所有与特定 Google 账号订阅档位（Ultra / Pro / Free / Workspace）、是否开通 `/agent` 沙盒、多账号槽位 `authuser`、
-  本地浏览器与 Profile、网络代理（解决 GUI MCP 子进程不继承终端代理问题）、Locale/Timezone、网关端口、本地反代地址
-  以及 BG3 协议签名相关的参数，彻底从源码硬编码中解耦。
-- 默认采用动态自适应策略（`auto` / `auto-best`）：根据当前登录账号 `otAQ7b` 实时下发的 `available_models` 与页面能力自动匹配最优档位，
-  同时允许任意用户通过 `agx config set <key> <value>` 或环境变量显式覆盖。
+Design goals:
+- Decouple all parameters tied to a specific Google account subscription tier (Ultra / Pro / Free / Workspace),
+  `/agent` sandbox availability, multi-account slot `authuser`, local browser and profile, network proxy
+  (fixing GUI MCP subprocesses not inheriting terminal proxy settings), Locale/Timezone, gateway port,
+  local reverse proxy address, and BG3 protocol signatures from hardcoded source values.
+- Use a dynamic adaptive strategy (`auto` / `auto-best`) by default: automatically match the optimal tier
+  based on `available_models` and page capabilities returned live by `otAQ7b` for the signed-in account,
+  while allowing any user to explicitly override via `agx config set <key> <value>` or environment variables.
 
-依赖要求：仅使用 Python 3 标准库。
+Dependencies: Python 3 standard library only.
 """
 
 from __future__ import annotations
@@ -234,7 +236,7 @@ def _validate_enum_constraints(dot_key: str, val_s: str) -> None:
 
 
 def load_raw_disk_config() -> dict[str, Any]:
-    """仅读取磁盘上的用户显式覆写字典（未设置的键不包含在内）。"""
+    """Read only the explicit user override dictionary from disk (unset keys are omitted)."""
     with _config_flock():
         p = get_config_path()
         if not p.is_file():
@@ -247,7 +249,7 @@ def load_raw_disk_config() -> dict[str, Any]:
 
 
 def save_raw_disk_config(raw_overrides: dict[str, Any]) -> Path:
-    """以 0600 权限原子保存用户配置覆写文件。"""
+    """Atomically save the user configuration override file with 0600 permissions."""
     with _config_flock():
         p = get_config_path()
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -266,7 +268,7 @@ def save_raw_disk_config(raw_overrides: dict[str, Any]) -> Path:
 
 
 def load_effective_config(*, include_env: bool = True) -> dict[str, Any]:
-    """返回合并后的完整有效配置：内置默认值 < config.json < AGX_* 环境变量。"""
+    """Return the full merged effective configuration: built-in defaults < config.json < AGX_* environment variables."""
     merged = copy.deepcopy(DEFAULT_USER_CONFIG)
     disk = load_raw_disk_config()
     for sec_k, sec_default in DEFAULT_USER_CONFIG.items():
@@ -365,7 +367,7 @@ def unset_config_value(dot_key: str) -> tuple[Path, bool]:
 
 
 def _clear_stale_state_default_key(item_k: str) -> None:
-    """当用户通过 `agx config set/unset defaults.<key>` 更新默认配置时，同步清理 session_state.json 中同名的旧 `agx use` 残留键，避免旧状态反盖新配置。"""
+    """When updating defaults via `agx config set/unset defaults.<key>`, also clear stale `agx use` keys of the same name in session_state.json so old state does not override the new config."""
     try:
         import agx_cli as ga
 
@@ -382,7 +384,7 @@ def _clear_stale_state_default_key(item_k: str) -> None:
 
 
 def clear_disk_defaults_keys(keys: Any = None) -> None:
-    """当用户通过 `agx use` 或 `agx_mcp_model(update_global=True)` 修改默认配置时，同步清理 config.json 中同名的 `defaults.<key>` 覆写，保持双向一致。"""
+    """When modifying defaults via `agx use` or `agx_mcp_model(update_global=True)`, also clear `defaults.<key>` overrides of the same name in config.json to keep both in sync."""
     try:
         with _config_flock():
             disk = load_raw_disk_config()
@@ -407,7 +409,7 @@ def clear_disk_defaults_keys(keys: Any = None) -> None:
 
 
 def default_platform_user_agent() -> str:
-    """按运行操作系统自动匹配干净的现代 Chrome User-Agent，避免 Linux/Windows 发送硬编码 macOS 指纹。"""
+    """Automatically match a clean modern Chrome User-Agent by OS to avoid sending a hardcoded macOS fingerprint on Linux/Windows."""
     if sys.platform.startswith("linux"):
         return (
             "Mozilla/5.0 (X11; Linux x86_64) "

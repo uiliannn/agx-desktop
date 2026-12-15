@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Gemini Agent Stdio MCP Server 与脱离进程组持久化后台任务引擎。
+"""Gemini Agent Stdio MCP Server and detached-process-group persistent background task engine.
 
-核心设计：
-- 零第三方依赖（仅 Python 3 标准库 + 同目录 agx_cli / interactive_support）。
-- 严格遵循 MCP stdio JSON-RPC 2.0 换行分帧协议（stdout 仅输出 JSON-RPC 消息，零杂音）。
-- 兼容长驻 MCP 客户端与短生命周期按需 stdio 调用器：
-  每个异步任务均写入 0600 持久化账本并使用独立脱离会话（start_new_session=True）子进程执行，
-  单次 stdio 进程退出后，后台 Worker 仍可稳定跑完长程 Carbon Deep Think 任务。
-- 安全门禁：遇到 154 高危操作确认卡时任务强制进入 `needs_approval`，必须显式传
-  `user_confirmed=true` 才允许提交决定，严禁 MCP 层静默代签。
-- 本地文件隔离契约：MCP 层严格不解析、不自动内联提示词中的 `@file` 本地路径，
-  防止远端网页内容通过间接提示词注入诱导读取本地源码外传。
+Core design:
+- Zero third-party dependencies (Python 3 standard library + sibling agx_cli / interactive_support only).
+- Strictly follows the MCP stdio JSON-RPC 2.0 newline-delimited framing protocol (stdout outputs JSON-RPC messages only, zero noise).
+- Compatible with both persistent MCP clients and short-lived on-demand stdio callers:
+  each async task is written to a 0600 persistent ledger and executed in a detached session (`start_new_session=True`) subprocess,
+  so after a single stdio process exits, the background worker still completes long-running Carbon Deep Think tasks reliably.
+- Safety gate: when encountering a 154 high-risk action confirmation card, the task is forced into `needs_approval` and requires
+  explicit `user_confirmed=true` before submitting a decision; the MCP layer strictly forbids silent auto-approval.
+- Local file isolation contract: the MCP layer strictly does not parse or auto-inline `@file` local paths in prompts,
+  preventing remote web content from exfiltrating local source code via indirect prompt injection.
 """
 
 from __future__ import annotations
@@ -175,7 +175,7 @@ def _write_relay_unlocked(session_key: str, data: dict[str, Any]) -> None:
 
 
 def _apply_task_to_relay_unlocked(rel: dict[str, Any], task: dict[str, Any]) -> bool:
-    """将已完成或挂起任务的远端会话坐标幂等合并进已持锁的转发账本。"""
+    """Idempotently merge the remote conversation coordinates of a completed or suspended task into the locked relay ledger."""
     r_gen = str(task.get("relay_generation") or "").strip()
     if r_gen and rel.get("context_generation") and rel.get("context_generation") != r_gen:
         return False
@@ -204,7 +204,7 @@ def _apply_task_to_relay_unlocked(rel: dict[str, Any], task: dict[str, Any]) -> 
 
 
 def _sync_relay_from_completed_task(task: dict[str, Any]) -> None:
-    """后台 Worker 或同步等待收敛后，幂等地将最新远端会话坐标写回宿主转发会话账本。"""
+    """Idempotently write back the latest remote conversation coordinates to the host relay ledger after the background worker or sync wait converges."""
     r_key = str(task.get("relay_session_key") or "").strip()
     if not r_key:
         return
@@ -280,7 +280,7 @@ def _write_task_unlocked(task_id: str, data: dict[str, Any]) -> None:
 
 
 def _get_win32_process_create_time(pid: int) -> int:
-    """读取 Windows 进程 64 位创建时间（FILETIME 100ns 整数）；非 Windows 或无权限/不存在返回 0。"""
+    """Read the 64-bit Windows process creation time (FILETIME 100ns integer); returns 0 on non-Windows, access denied, or non-existent process."""
     if sys.platform != "win32" or not isinstance(pid, int) or pid <= 1:
         return 0
     try:
@@ -331,7 +331,7 @@ def _get_win32_process_create_time(pid: int) -> int:
 
 
 def _is_expected_worker_alive(pid: int, task_id: str, expected_create_time: int = 0) -> bool:
-    """校验 PID 存活且对应当前 task_id 的 _mcp-worker（防止 OS PID 复用误判/误杀）。"""
+    """Verify that the PID is alive and belongs to the `_mcp-worker` for the current `task_id` (prevents OS PID reuse false positives/kills)."""
     if not isinstance(pid, int) or pid <= 1:
         return False
     if sys.platform == "win32":
@@ -388,13 +388,13 @@ def _is_expected_worker_alive(pid: int, task_id: str, expected_create_time: int 
 
 
 def _reconcile_task_unlocked(task_id: str, task: dict[str, Any]) -> dict[str, Any]:
-    """检测僵死或已异常退出的 Worker，将悬挂 running 状态收敛为 failed。"""
+    """Detect stalled or abnormally exited workers and converge dangling `running` tasks to `failed`."""
     if task.get("status") != "running":
         return task
     pid = int(task.get("worker_pid") or 0)
     w_ct = int(task.get("worker_create_time") or 0)
     started_ts = float(task.get("round_started_ts") or 0.0)
-    # 给刚拉起的子进程短暂宽限期（2 秒），避免 spawn 瞬间误判
+    # Give newly spawned subprocesses a short grace period (2s) to avoid false positives right at spawn time
     if pid > 1 and _is_expected_worker_alive(pid, task_id, w_ct):
         return task
     if started_ts > 0 and (time.time() - started_ts) < 2.0:
@@ -420,7 +420,7 @@ def _reconcile_task_unlocked(task_id: str, task: dict[str, Any]) -> dict[str, An
 
 
 def _cleanup_expired_relays() -> None:
-    """清理超过 30 天未活跃的转发会话账本及配对锁文件。"""
+    """Clean up relay session ledgers and their paired lock files inactive for more than 30 days."""
     now = time.time()
     try:
         rd = _relays_dir()
@@ -442,7 +442,7 @@ def _cleanup_expired_relays() -> None:
 
 
 def _cleanup_expired_tasks() -> None:
-    """清理超过 7 天的已结束历史任务账本与超过 30 天的过期转发会话账本。"""
+    """Clean up finished task ledgers older than 7 days and expired relay session ledgers older than 30 days."""
     _cleanup_expired_relays()
     now = time.time()
     try:
@@ -476,7 +476,7 @@ def _cleanup_expired_tasks() -> None:
 
 
 def _spawn_detached_worker(task_id: str, worker_token: str) -> int:
-    """脱离当前进程组启动独立后台 Worker，不受父 stdio 进程组退出影响。"""
+    """Launch an independent background worker detached from the current process group, unaffected by parent stdio exit."""
     script_path = ga.get_self_entrypoint_path()
     log_p = _task_log_path(task_id)
     log_fd = os.open(str(log_p), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -526,7 +526,7 @@ def _derive_terminal_status(ok: bool, prompts: list[dict[str, Any]], cancelled: 
 
 
 def run_detached_worker(task_id: str, worker_token: str) -> int:
-    """独立后台 Worker 入口（由 `agx _mcp-worker <task_id> <token>` 调用）。"""
+    """Standalone background worker entrypoint (invoked via `agx _mcp-worker <task_id> <token>`)."""
     tid = _validate_task_id(task_id)
     cancel_event = _make_sigterm_cancel_event()
 
@@ -599,7 +599,7 @@ def run_detached_worker(task_id: str, worker_token: str) -> int:
         if not state.get("logged_in"):
             raise RuntimeError(i18n.tr("当前未登录 Gemini Agent，请先在终端运行 `agx login` 连接本机 Chrome 或导入 Cookie。"))
 
-        # 若指定了目标会话/URL/分享链接且尚无父坐标，先解析一次
+        # Resolve target conversation / URL / share link once first if specified and parent coordinates are missing
         raw_conv_target = str(req_cfg.get("conversation_target") or "").strip()
         if raw_conv_target and not conv_id:
             resolved = isup.resolve_conversation_target(raw_conv_target, state, cookie_str, load_turns=True, history_limit=4)
@@ -736,7 +736,7 @@ def _make_sigterm_cancel_event() -> Any:
 
 
 def _wait_task_briefly(task_id: str, wait_seconds: float) -> dict[str, Any]:
-    """在安全上限内短暂等待任务收敛，兼顾短任务单次完成与长任务不超时。"""
+    """Wait briefly within a safe cap for the task to converge, balancing single-call completion for short tasks with avoiding timeouts on long tasks."""
     cap = max(0.0, min(float(wait_seconds or 0.0), MAX_WAIT_SECONDS))
     deadline = time.monotonic() + cap
     while True:
@@ -754,7 +754,7 @@ def _wait_task_briefly(task_id: str, wait_seconds: float) -> dict[str, Any]:
 
 
 def _public_task_view(task: dict[str, Any], *, max_text_chars: int = 16000) -> dict[str, Any]:
-    """生成给 MCP 调用方的干净结构化任务视图（无内部令牌、限制超长正文防爆上下文）。"""
+    """Produce a clean structured task view for MCP callers (no internal tokens, truncates oversized text to protect context)."""
     status = str(task.get("status") or "unknown")
     disp = str(task.get("display_text") or task.get("text") or "")
     truncated = False
@@ -800,7 +800,7 @@ def _public_task_view(task: dict[str, Any], *, max_text_chars: int = 16000) -> d
 
 
 # ---------------------------------------------------------------------------
-# MCP 工具实现
+# MCP tool implementations
 # ---------------------------------------------------------------------------
 
 def _tool_auth_status(args: dict[str, Any]) -> dict[str, Any]:
@@ -852,7 +852,7 @@ def _tool_auth_status(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _load_auth_or_auto_refresh(*, sync_if_missing: bool = False) -> tuple[dict[str, Any], str]:
-    """加载会话态与 Cookie；若缓存已标记掉线但绑定了本机 Chrome，后台无感刷新一次。"""
+    """Load session state and cookies; if cached state is marked offline while bound to local Chrome, silently refresh once."""
     state = ga.load_state()
     cookie_str = ga.load_cookie()
     if sync_if_missing and cookie_str and not state.get("synced_at"):
@@ -945,7 +945,7 @@ def _tool_task_start(args: dict[str, Any]) -> dict[str, Any]:
     if not prompt:
         raise ValueError(i18n.tr("缺少必填参数 `prompt`。"))
 
-    # 校验模型/effort/通道/子模式参数，早失败不建脏任务
+    # Validate model/effort/transport/feature_mode early so invalid inputs fail fast without creating dirty tasks
     state, _ = _load_auth_or_auto_refresh()
     if not state.get("logged_in"):
         raise RuntimeError(i18n.tr("当前未登录或 Cookie 已过期，请先在终端运行 `agx login` 连接本机 Chrome。"))
@@ -1013,7 +1013,7 @@ def _tool_task_start(args: dict[str, Any]) -> dict[str, Any]:
 def _tool_task_status(args: dict[str, Any]) -> dict[str, Any]:
     raw_tid = str(args.get("task_id") or "").strip()
     if not raw_tid:
-        # 列出近期所有本地 MCP 任务摘要
+        # List summaries of all recent local MCP tasks
         items: list[dict[str, Any]] = []
         for p in sorted(_tasks_dir().glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:20]:
             tid = p.stem
@@ -1056,7 +1056,7 @@ def _tool_task_reply(args: dict[str, Any]) -> dict[str, Any]:
         prompts = list(task.get("interactive_prompts") or [])
         reply_text = ""
 
-        # 分支 1：154 操作确认卡片强制安全门禁
+        # Branch 1: Mandatory safety gate for 154 action confirmation card
         if cur_status == "needs_approval":
             action_card = next((p for p in prompts if p.get("kind") == "action_card"), None)
             if not bool(args.get("user_confirmed", False)):
@@ -1081,7 +1081,7 @@ def _tool_task_reply(args: dict[str, Any]) -> dict[str, Any]:
                     raise ValueError(i18n.tr(f"`action_choice` 必须是卡片提供的按钮之一: {sorted(valid_vals)}"))
             reply_text = choice
 
-        # 分支 2：151 多题选择问卷结构化作答
+        # Branch 2: Structured answers for 151 multi-question questionnaire
         elif args.get("questionnaire_answers") is not None:
             q_answers = args.get("questionnaire_answers")
             if not isinstance(q_answers, list) or not q_answers:
@@ -1099,7 +1099,7 @@ def _tool_task_reply(args: dict[str, Any]) -> dict[str, Any]:
                 locale=ga._get_effective_locale(st_loc),
             )
 
-        # 分支 3：按编号选中 Elicitations 推荐方向
+        # Branch 3: Select an Elicitations suggested direction by index
         elif args.get("elicitation_index") is not None:
             idx = int(args["elicitation_index"])
             el_card = next((p for p in prompts if p.get("kind") == "elicitations"), None)
@@ -1110,7 +1110,7 @@ def _tool_task_reply(args: dict[str, Any]) -> dict[str, Any]:
                 raise ValueError(i18n.tr(f"`elicitation_index` 超出范围（可选 1-{len(opts)}）。"))
             reply_text = str(opts[idx - 1]["value"])
 
-        # 分支 4：常规续聊追问
+        # Branch 4: Regular follow-up reply
         else:
             reply_text = str(args.get("prompt") or "").strip()
 
@@ -1159,7 +1159,7 @@ def _parse_mcp_model_and_effort(
     raw_effort: str | None,
     state: dict[str, Any],
 ) -> tuple[str | None, str | None]:
-    """解析 MCP 模型与思考强度（兼容 `carbon-max`、`gemini-4-neon-xhigh` 等组合写法）。"""
+    """Parse MCP model and reasoning effort (supports combined forms like `carbon-max` and `gemini-4-neon-xhigh`)."""
     m_val = str(raw_model or "").strip() or None
     e_val = str(raw_effort or "").strip().lower() or None
     if m_val is not None:
@@ -1197,7 +1197,7 @@ def _parse_mcp_model_and_effort(
 
 
 def _build_mcp_selectable_catalog(state: dict[str, Any]) -> list[dict[str, Any]]:
-    """根据当前登录账号 `available_models` 动态构造可选模型目录（离线未同步时回退通用预设）。"""
+    """Dynamically build selectable model catalog from the logged-in account's `available_models` (falls back to generic presets offline)."""
     avail = state.get("available_models")
     if isinstance(avail, list) and avail:
         catalog: list[dict[str, Any]] = []
@@ -1276,7 +1276,7 @@ def _validate_mcp_feature_arg(raw_val: Any, state: dict[str, Any]) -> str | None
 
 
 def _tool_mcp_model(args: dict[str, Any]) -> dict[str, Any]:
-    """在 MCP 转发通道内部查看可选模型、热切换模型/思考强度、或开关/重置会话上下文转发绑定。"""
+    """Inspect selectable models, hot-switch model/effort, or toggle/reset conversation context relay binding within the MCP relay channel."""
     state, cookie_str = _load_auth_or_auto_refresh()
     raw_sk = str(args.get("session_key") or "default").strip()
     m_val, e_val = _parse_mcp_model_and_effort(args.get("model"), args.get("effort"), state)
@@ -1401,7 +1401,7 @@ def _tool_mcp_model(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _tool_relay_chat(args: dict[str, Any]) -> dict[str, Any]:
-    """主 Agent 透明上下文转发入口：按 session_key 自动延续同一条 Gemini Web 会话上下文并应用会话内所选 MCP 模型。"""
+    """Transparent context-relay entrypoint for the host agent: automatically continues the same Gemini Web conversation by session_key using the session-selected MCP model."""
     _cleanup_expired_tasks()
     user_prompt = str(args.get("prompt") or "").strip()
     if not user_prompt:
@@ -1430,7 +1430,7 @@ def _tool_relay_chat(args: dict[str, Any]) -> dict[str, Any]:
     with _relay_flock(raw_sk) as sk:
         rel = _read_relay_unlocked(sk)
 
-        # 检查上一轮任务是否仍在运行或等待用户确认 154/151 卡片（除非显式 reset_context 或切换绑定会话）
+        # Check whether the previous round's task is still running or awaiting 154/151 card input (unless reset_context or bind_conversation is explicitly set)
         prev_tid = str(rel.get("last_task_id") or "").strip()
         bypass_prev = bool(args.get("reset_context", False)) or (resolved_bind is not None)
         if prev_tid and not bypass_prev and TASK_ID_RE.fullmatch(prev_tid):
@@ -1453,7 +1453,7 @@ def _tool_relay_chat(args: dict[str, Any]) -> dict[str, Any]:
                                 f"当前会话挂起在交互卡片状态 ({p_status}, task_id='{prev_tid}')；请先向用户展示卡片并调用 agx_task_reply(task_id='{prev_tid}', ...) 提交回复。"
                             )
                         )
-                    # 原地幂等合并上一轮已完成任务的最新远端坐标，消除 Worker 释放 _task_flock 到获取 _relay_flock 间的跨进程竞态窗口
+                    # Idempotently merge the latest remote coordinates from the completed previous task in-place to close the cross-process race window between worker releasing _task_flock and acquiring _relay_flock
                     _apply_task_to_relay_unlocked(rel, prev_t)
 
         if bool(args.get("reset_context", False)):
@@ -1509,7 +1509,7 @@ def _tool_relay_chat(args: dict[str, Any]) -> dict[str, Any]:
             ctx_gen = uuid.uuid4().hex[:12]
             rel["context_generation"] = ctx_gen
 
-        # 组装转发载荷：仅在远端尚未建立会话（首轮或重置后首轮）注入 prior_context，防止历史重复叠加
+        # Assemble relay payload: inject prior_context only before a remote conversation is established (first turn or first turn after reset) to prevent duplicate history stacking
         prompt_sections: list[str] = []
         prior_ctx = str(args.get("prior_context") or "").strip()
         if prior_ctx and not conv_id:
@@ -1599,7 +1599,7 @@ def _tool_task_cancel(args: dict[str, Any]) -> dict[str, Any]:
         task["status"] = "cancelled"
         task["worker_pid"] = 0
         task["worker_create_time"] = 0
-        task["worker_token"] = uuid.uuid4().hex  # 使旧 Worker 后续写回失效
+        task["worker_token"] = uuid.uuid4().hex  # Invalidate subsequent write-backs from the old worker
         task["updated_at"] = _utc_now_iso()
         _write_task_unlocked(tid, task)
     return {"task_id": tid, "status": "cancelled", "signal_sent": killed}
@@ -1779,7 +1779,7 @@ READONLY_TOOL_NAMES: frozenset[str] = frozenset({
 
 
 def get_localized_mcp_tools(*, readonly: bool = False, lang: str | None = None) -> list[dict[str, Any]]:
-    """按当前生效 UI 语言对 MCP_TOOLS 深拷贝翻译工具与参数 description（工具名、参数键名、enum 值 100% 不变）。"""
+    """Deep-copy MCP_TOOLS and translate tool and parameter descriptions in the active UI language (tool names, parameter keys, and enum values remain 100% unchanged)."""
     eff_lang = i18n.normalize_lang_code(lang) if lang else i18n.get_ui_lang()
     if not eff_lang or eff_lang == "auto":
         eff_lang = i18n.get_ui_lang()
@@ -1819,7 +1819,7 @@ def _handle_jsonrpc_message(msg: dict[str, Any], *, readonly: bool = False) -> d
     method = str(msg.get("method") or "")
     params = msg.get("params") if isinstance(msg.get("params"), dict) else {}
 
-    # 通知消息无 id，不返回响应
+    # Notification messages have no id; do not send a response
     if msg_id is None:
         return None
 
@@ -1944,7 +1944,7 @@ def _handle_jsonrpc_message(msg: dict[str, Any], *, readonly: bool = False) -> d
 
 
 def serve_stdio() -> int:
-    """运行标准 stdio JSON-RPC 2.0 MCP Server（严格保持 stdout 纯净）。"""
+    """Run the standard stdio JSON-RPC 2.0 MCP Server (strictly keeping stdout clean)."""
     for _stream in (sys.stdin, sys.stdout, sys.stderr):
         if hasattr(_stream, "reconfigure"):
             try:

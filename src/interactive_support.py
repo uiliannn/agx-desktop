@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Gemini Agent 会话续聊解析（含分享短链/URL/末轮坐标拉取）与交互选择卡片引擎。
+"""Gemini Agent session continuation parser (including share short links/URLs/last-turn fetching) and interactive selection card engine.
 
-支持的三类原生交互选择组件（均基于真实服务端协议验证）：
-1. questionnaire (hNvQHb 扩展 key '151')：多题单选/多选澄清问卷，支持自定义“其他”答案；
-   提交格式严格对齐网页端：`回答了 N 个问题\\n\\n问题1\\n答案1\\n\\n问题2\\n答案2`。
-2. action_card (hNvQHb 扩展 key '154')：操作确认卡片（如“运行命令”的“允许”/“不允许”）；
-   完整呈现风险提示与操作详情，由用户本人显式选择后发送对应按钮值，绝不静默代签。
-3. elicitations (正文 XML 标签 <ElicitationsGroup>/<Elicitation>/<FollowUp>)：
-   推荐追问/方向选择按钮，选中后发送对应 query。
+Supported native interactive selection components (verified against live server protocol):
+1. questionnaire (hNvQHb extension key '151'): multi-question single/multi-select clarification form supporting custom "Other" answers;
+   submission format strictly matches the web UI: `Answered N questions\\n\\nQuestion 1\\nAnswer 1\\n\\nQuestion 2\\nAnswer 2` (or localized equivalent).
+2. action_card (hNvQHb extension key '154'): action confirmation card (e.g., "Allow" / "Deny" for "Run command");
+   displays full risk warnings and action details and requires explicit user selection before sending the button value—never auto-approves silently.
+3. elicitations (body XML tags <ElicitationsGroup>/<Elicitation>/<FollowUp>):
+   suggested follow-up/direction buttons that send the corresponding query when selected.
 """
 
 from __future__ import annotations
@@ -66,7 +66,7 @@ def _parse_xml_attrs(attr_str: str) -> dict[str, str]:
 
 
 def extract_prompts_from_text(text: str) -> tuple[str, list[dict[str, Any]]]:
-    """从回复文本中提取 <ElicitationsGroup>/<Elicitation>/<FollowUp> 交互选项，并生成整洁阅读文本。"""
+    """Extract <ElicitationsGroup>/<Elicitation>/<FollowUp> interactive options from reply text and produce clean readable text."""
     if not text:
         return "", []
 
@@ -127,7 +127,7 @@ def extract_prompts_from_text(text: str) -> tuple[str, list[dict[str, Any]]]:
             "options": merged_extra,
         })
 
-    # 将 <Sequence>/<Step> 和 <Expansion> 转成整洁易读排版
+    # Format <Sequence>/<Step> and <Expansion> into clean, readable layout
     def _format_sequence(match: re.Match[str]) -> str:
         inner = match.group(1) or ""
         steps_out: list[str] = []
@@ -162,14 +162,14 @@ def extract_prompts_from_text(text: str) -> tuple[str, list[dict[str, Any]]]:
 
     cleaned = EXPANSION_BLOCK_RE.sub(_format_expansion, cleaned)
 
-    # 移除正文里的裸 action_card_content 占位链接行（下方会渲染结构化卡片）
+    # Strip bare action_card_content placeholder URLs from body text (structured card renders below)
     cleaned = ACTION_CARD_URL_RE.sub("", cleaned)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     return cleaned, prompts
 
 
 def _parse_card_151(payload: Any) -> dict[str, Any] | None:
-    """解析 hNvQHb 扩展 key '151'（多题交互选择问卷）。"""
+    """Parse hNvQHb extension key '151' (multi-question interactive selection questionnaire)."""
     if not isinstance(payload, list) or not payload:
         return None
 
@@ -214,7 +214,7 @@ def _parse_card_151(payload: Any) -> dict[str, Any] | None:
 
 
 def _extract_action_button(btn_group: Any, role: str) -> list[dict[str, str]]:
-    """提取 Action Card '154' 中的操作按钮列表（索引 6 主按钮 / 索引 8 次按钮）。"""
+    """Extract the action button list from Action Card '154' (index 6 primary / index 8 secondary)."""
     out: list[dict[str, str]] = []
     if not isinstance(btn_group, list):
         return out
@@ -240,7 +240,7 @@ def _extract_action_button(btn_group: Any, role: str) -> list[dict[str, str]]:
 
 
 def _parse_card_154(payload: Any, card_url: str = "") -> dict[str, Any] | None:
-    """解析 hNvQHb 扩展 key '154'（Action Card 操作确认卡片）。"""
+    """Parse hNvQHb extension key '154' (Action Card confirmation card)."""
     if not isinstance(payload, list) or len(payload) < 3:
         return None
 
@@ -289,7 +289,7 @@ def _parse_card_154(payload: Any, card_url: str = "") -> dict[str, Any] | None:
 
 
 def extract_prompts_from_card_container(container: Any) -> list[dict[str, Any]]:
-    """递归扫描 candidate 扩展字段（通常位于 cand[12][34]），提取 151 选择问卷与 154 操作确认卡片。"""
+    """Recursively scan candidate extension fields (typically at cand[12][34]) to extract 151 questionnaires and 154 action confirmation cards."""
     prompts: list[dict[str, Any]] = []
     seen_sigs: set[str] = set()
 
@@ -330,7 +330,7 @@ def extract_prompts_from_card_container(container: Any) -> list[dict[str, Any]]:
 
 
 def format_questionnaire_answer(questions: list[dict[str, Any]], answers: list[str], *, locale: str = "") -> str:
-    """按网页版 Gemini 真实提交协议格式化多题选择答案（自动按题目语言或账号 locale 适配中英文头部）。"""
+    """Format multi-question answers per the Gemini web submission protocol (auto-adapts header language to question text or account locale)."""
     pairs: list[tuple[str, str]] = []
     for q, ans in zip(questions, answers):
         q_text = str(q.get("question") or "").strip()
@@ -351,12 +351,12 @@ def format_questionnaire_answer(questions: list[dict[str, Any]], answers: list[s
 
 
 def has_blocking_prompt(prompts: list[dict[str, Any]]) -> bool:
-    """是否存在等待用户选择的阻塞式交互卡片（151 选择问卷或 154 操作确认卡）。"""
+    """Return whether there is a blocking interactive card awaiting user selection (151 questionnaire or 154 action card)."""
     return any(p.get("kind") in ("questionnaire", "action_card") for p in prompts)
 
 
 def pick_primary_prompt(prompts: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """按优先级选取应展示的主交互卡片：questionnaire > action_card > elicitations。"""
+    """Pick the primary interactive card to display by priority: questionnaire > action_card > elicitations."""
     for kind in ("questionnaire", "action_card", "elicitations"):
         for p in prompts:
             if p.get("kind") == kind:
@@ -365,7 +365,7 @@ def pick_primary_prompt(prompts: list[dict[str, Any]]) -> dict[str, Any] | None:
 
 
 def needs_card_hydration(summary: dict[str, Any]) -> bool:
-    """判断本轮流式响应是否需要通过 hNvQHb 补全 151/154 交互选择卡片。"""
+    """Determine whether this streaming response needs hNvQHb hydration to populate 151/154 interactive cards."""
     if not isinstance(summary, dict) or not summary.get("conversationId"):
         return False
     if summary.get("errors"):
@@ -385,7 +385,7 @@ def needs_card_hydration(summary: dict[str, Any]) -> bool:
 
 
 def _extract_thoughts_from_cand(cand: list[Any]) -> list[str]:
-    """从 hNvQHb candidate 的索引 37 提取思考摘要文本列表。"""
+    """Extract the list of thinking summary lines from index 37 of an hNvQHb candidate."""
     out: list[str] = []
     if len(cand) <= 37 or not isinstance(cand[37], list) or not cand[37]:
         return out
@@ -408,7 +408,7 @@ def fetch_conversation_turns(
     allow_interactive_bootstrap: bool = False,
     _retried: bool = False,
 ) -> list[dict[str, Any]]:
-    """通过只读 batchexecute hNvQHb 拉取指定会话历史轮次（按时间正序：旧 -> 新）。"""
+    """Fetch conversation turn history via read-only batchexecute hNvQHb in chronological order (oldest -> newest)."""
     import agx_cli as ga
 
     cid = str(conv_id or "").strip()
@@ -520,7 +520,7 @@ def fetch_conversation_turns(
             "interactive_prompts": all_prompts,
         })
 
-    # hNvQHb 返回顺序为最新在前，反转为时间正序（旧 -> 新）
+    # hNvQHb returns newest-first; reverse to chronological order (oldest -> newest)
     parsed_turns.reverse()
     return parsed_turns
 
@@ -536,7 +536,7 @@ def hydrate_summary_interactive_prompts(
     cancel_event: Any = None,
     on_frame: Any = None,
 ) -> dict[str, Any]:
-    """为单轮 summary 补充提取正文 XML 选项，通过 hNvQHb 补齐 151/154 卡片，并在 GFE ~270s 提前收口时自动跟进后台完结。"""
+    """Extract body XML options into a turn summary, hydrate 151/154 cards via hNvQHb, and follow background completion if GFE closes early around ~270s."""
     import agx_cli as ga
 
     if not isinstance(summary, dict) or not summary:
@@ -668,7 +668,7 @@ def hydrate_summary_interactive_prompts(
 
 
 def _extract_share_title(share_url: str, timeout: int = 15) -> str:
-    """只读跟踪分享短链重定向并提取页面标题（严格限制 HTTPS 协议，复用 curl -K 以继承 network.proxy 与 user_agent）。"""
+    """Follow share short-link redirects read-only and extract page title (HTTPS-only, reusing curl -K to inherit network.proxy and user_agent)."""
     import agx_cli as ga
 
     _, _, raw_html = ga.run_curl_request(
@@ -711,7 +711,7 @@ def fetch_account_conversations(
     allow_interactive_bootstrap: bool = False,
     _retried: bool = False,
 ) -> dict[str, Any]:
-    """通过只读 batchexecute MaZiqc 拉取账号下的历史会话列表（遇到旧 Cookie 轮换失效时自动从本机 Chrome 自愈重拉）。"""
+    """Fetch the account's conversation history list via read-only batchexecute MaZiqc (auto-recovers from local Chrome if stale cookies rotated)."""
     import agx_cli as ga
 
     filter_obj = (
@@ -751,7 +751,7 @@ def fetch_account_conversations(
         if not cookie_str or http_status in ("401", "403") or rpc_error:
             need_chrome_recover = True
         else:
-            # MaZiqc 在 Cookie 过期退化为访客态时可能返回 HTTP 200 + 空数组；在线核验一次真实登录态以区分"真新号 0 记录"与"Cookie 已过期"
+            # MaZiqc may return HTTP 200 + empty list when expired cookies degrade to guest mode; verify live login state once to distinguish "genuinely new account with 0 items" from "expired cookie"
             try:
                 old_snlm0e = str(state.get("snlm0e") or "")
                 synced = ga.perform_sync(allow_unauth=False, quiet=True)
@@ -811,7 +811,7 @@ def fetch_account_conversations(
 
 
 def is_direct_conversation_ref(raw_target: str) -> bool:
-    """判断输入是否为显式会话 ID、网页会话 URL 或分享链接（否则视为搜索过滤关键字）。"""
+    """Check whether input is an explicit conversation ID, web conversation URL, or share link (otherwise treat as a search filter keyword)."""
     s = str(raw_target or "").strip()
     if not s:
         return False
@@ -831,7 +831,7 @@ def run_conversation_picker_cli(
     query: str = "",
     limit: int = 25,
 ) -> str | None:
-    """经典行式终端下的网页历史会话交互选择器，返回选中的 c_xxx 会话 ID（取消返回 None）。"""
+    """Interactive web history conversation picker for classic line-based terminals; returns selected c_xxx conversation ID (or None if cancelled)."""
     if not sys.stdin.isatty():
         return None
 
@@ -907,7 +907,7 @@ def _search_account_conversations_by_title(
     max_pages: int = 5,
     page_size: int = 30,
 ) -> dict[str, Any] | None:
-    """分页调用 MaZiqc (--all 范围) 按标题查找当前账号下匹配的会话 ID。"""
+    """Paginate MaZiqc (--all scope) to find a matching conversation ID by title in the current account."""
     import agx_cli as ga
 
     want_exact = title.strip()
@@ -956,7 +956,7 @@ def resolve_conversation_target(
     load_turns: bool = True,
     history_limit: int = 10,
 ) -> dict[str, Any]:
-    """将 c_xxx、裸 ID、gemini.google.com 会话 URL 或 share.gemini.google 分享短链解析为真实会话坐标与历史轮次。"""
+    """Resolve c_xxx, bare ID, gemini.google.com conversation URL, or share.gemini.google short link into real conversation coordinates and turn history."""
     target = str(raw_target or "").strip()
     if not target:
         raise ValueError(i18n.tr("会话目标不能为空。"))
@@ -997,7 +997,7 @@ def resolve_conversation_target(
             title = str(matched.get("title") or share_title)
             source = "share_url_matched"
         else:
-            # 允许直接按标题关键字在账号列表中匹配
+            # Allow matching directly by title keyword against the account conversation list
             matched = _search_account_conversations_by_title(target, state, cookie_str, max_pages=3)
             if matched:
                 conv_id = str(matched["id"])
@@ -1031,7 +1031,7 @@ def resolve_conversation_target(
 
 
 def render_interactive_prompts_cli(prompts: list[dict[str, Any]], pal: Any) -> None:
-    """在终端以清晰可读的卡片格式打印交互选择组件（151 问卷 / 154 确认卡 / 推荐追问）。"""
+    """Render interactive selection components in the terminal as readable cards (151 questionnaire / 154 action card / follow-ups)."""
     if not prompts:
         return
     for p in prompts:
@@ -1081,7 +1081,7 @@ def run_interactive_picker_cli(
     only_blocking: bool = False,
     direct_index: int | None = None,
 ) -> str | None:
-    """在经典 REPL 或单轮 chat TTY 中交互式采集用户选择，返回要发送的下一轮文本（取消返回 None）。"""
+    """Interactively collect user selection in classic REPL or single-turn chat TTY; returns the next turn text to send (or None if cancelled)."""
     if not prompts:
         return None
 
@@ -1217,7 +1217,7 @@ def run_interactive_picker_cli(
                     if raw.isdigit() and 1 <= int(raw) <= len(opts):
                         answers.append(str(opts[int(raw) - 1]["value"]))
                         break
-                    # 也允许用户直接输入自定义答案文本
+                    # Also allow the user to type custom answer text directly
                     answers.append(raw)
                     break
         import agx_cli as _ga
@@ -1295,7 +1295,7 @@ def _is_sensitive_local_path(resolved_path: Any) -> bool:
 
 
 def expand_at_file_references(prompt_text: str, *, cwd: str | None = None) -> tuple[str, list[dict[str, Any]]]:
-    """将提示词中独立的 @path 本地文件引用安全展开为附带代码块（自动跳过不存在的路径，拦截敏感凭据与二进制文件）。"""
+    """Safely expand standalone @path local file references in prompt text into attached code blocks (skips missing paths; blocks sensitive credentials and binaries)."""
     from pathlib import Path
 
     if "@" not in prompt_text:
@@ -1311,7 +1311,7 @@ def expand_at_file_references(prompt_text: str, *, cwd: str | None = None) -> tu
         raw_tok = m.group(1).rstrip(".,;:!?)]}")
         if not raw_tok or raw_tok.startswith("@"):
             continue
-        # 仅当看起来像路径或真实文件时处理，避免误触普通 @handle
+        # Only handle tokens that look like paths or real files to avoid triggering on normal @handles
         cand = Path(raw_tok).expanduser()
         if not cand.is_absolute():
             cand = base_dir / cand
@@ -1352,7 +1352,7 @@ def export_conversation_markdown(
     out_path: str | None = None,
     title: str = "",
 ) -> str:
-    """将对话轮次列表导出为结构化本地 Markdown 文件并返回绝对路径。"""
+    """Export conversation turns as a structured local Markdown file and return its absolute path."""
     import datetime as _dt
     from pathlib import Path
 

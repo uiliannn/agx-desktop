@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""零外部依赖的加固型公网远程 HTTP MCP 网关（兼容 Tailscale Funnel HTTPS 443 h2 / Caddy 无缓冲流）。
+"""Zero-dependency hardened public remote HTTP MCP gateway (compatible with Tailscale Funnel HTTPS 443 h2 / Caddy unbuffered streaming).
 
-同时支持：
+Supports both:
 1. MCP Streamable HTTP (2025-06-18 / 2025-03-26): POST / GET / DELETE `/<path_secret>/mcp`
 2. MCP Legacy HTTP+SSE (2024-11-05): GET `/<path_secret>/sse` + POST `/<path_secret>/messages`
 
-八层纵深安全防御（防止公网扫描器发现、爆破、跨站劫持与未授权连接）：
-- 防线 1: 192-bit 隐藏能力路径前缀 (`/<path_secret>/...`)，错误路径静默返回零特征空体 404（防 CT 日志扫描器探测）。
-- 防线 2: 256-bit 主密钥 (`agk_...`) + 无状态 HMAC-SHA256 限时/限权/限 IP 子令牌 (`agt1.<payload>.<sig>`)。
-- 防线 3: URL 查询参数 `?token=` 默认禁用；显式开启时架构级强制仅接受带过期时间的短命子令牌 `agt1.`，严禁传永久主密钥。
-- 防线 4: IP 滑动窗口自动封禁（Fail2Ban：5 分钟累计 5 次错误路径或鉴权失败自动封禁 15 分钟，仅采信本地回环反代 XFF）。
-- 防线 5: 严格 Host 与浏览器 Origin 白名单校验（默认拦截一切跨域浏览器 Origin，免疫 DNS Rebinding 与 CSRF）。
-- 防线 6: 连接读超时 (15s)、请求体硬上限 (512 KB)、最大活跃会话 (64) 与最大并发 SSE 流 (16) 配额保护。
-- 防线 7: 会话令牌指纹强绑定 (`Mcp-Session-Id` 不可跨令牌混用) + `readonly` 令牌级工具沙盒 + 零本地 Shell 通道。
-- 防线 8: 空闲自动熔断关停看门狗 (`--idle-timeout`) + 0600 脱敏安全审计日志。
+Eight-layer defense in depth (prevents public scanner discovery, brute force, cross-site hijacking, and unauthorized connections):
+- Layer 1: 192-bit hidden capability path prefix (`/<path_secret>/...`); invalid paths silently return a zero-fingerprint empty 404 (defeats CT log scanner probing).
+- Layer 2: 256-bit master key (`agk_...`) + stateless HMAC-SHA256 time/scope/IP-bound ephemeral sub-tokens (`agt1.<payload>.<sig>`).
+- Layer 3: URL query parameter `?token=` is disabled by default; when explicitly enabled, the architecture enforces short-lived `agt1.` sub-tokens with expiration only, strictly forbidding permanent master keys.
+- Layer 4: IP sliding-window auto-ban (Fail2Ban: 5 bad paths or auth failures within 5 minutes trigger a 15-minute ban; XFF is trusted only from local loopback reverse proxies).
+- Layer 5: Strict Host and browser Origin allowlist validation (blocks all cross-origin browser requests by default, immune to DNS rebinding and CSRF).
+- Layer 6: Connection read timeout (15s), hard request body limit (512 KB), max active sessions (64), and max concurrent SSE streams (16) quota protection.
+- Layer 7: Strong session-to-token-fingerprint binding (`Mcp-Session-Id` cannot be mixed across tokens) + `readonly` token-level tool sandbox + zero local shell channel.
+- Layer 8: Idle auto-shutdown watchdog (`--idle-timeout`) + 0600 redacted security audit log.
 """
 
 from __future__ import annotations
@@ -143,7 +143,7 @@ def _generate_signing_secret() -> str:
 
 
 def detect_tailscale_dns_name(timeout: float = 2.0) -> str:
-    """只读动态探测本机 Tailscale MagicDNS 域名（如 my-device.tailnet.ts.net，未启用返回空串）。"""
+    """Read-only dynamic probe of the local Tailscale MagicDNS hostname (e.g., my-device.tailnet.ts.net; empty string if disabled)."""
     try:
         proc = subprocess.run(
             ["tailscale", "status", "--json"],
@@ -214,7 +214,7 @@ def ensure_mcp_http_config(
     allowed_hosts: list[str] | None = None,
     allowed_origins: list[str] | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """确保 0600 配置文件已初始化，返回 (cfg, created_new)。"""
+    """Ensure the 0600 config file is initialized; return (cfg, created_new)."""
     with _cfg_flock():
         cfg = load_mcp_http_config()
         created = not bool(cfg)
@@ -277,7 +277,7 @@ def ensure_mcp_http_config(
 
 
 def rotate_mcp_http_secrets(*, rotate_path: bool = False) -> dict[str, Any]:
-    """一键轮换主密钥与 HMAC 子令牌签发种子（所有旧子令牌立即作废），可选同时轮换隐藏能力路径。"""
+    """Rotate the master key and HMAC sub-token signing secret in one step (invalidating all old sub-tokens immediately), optionally rotating the hidden capability path."""
     with _cfg_flock():
         cfg, _ = ensure_mcp_http_config()
         cfg["master_key"] = _generate_master_key()
@@ -291,7 +291,7 @@ def rotate_mcp_http_secrets(*, rotate_path: bool = False) -> dict[str, Any]:
 
 
 def parse_ttl_string(raw_ttl: str) -> int:
-    """解析形如 '30m', '2h', '900s', '1d', '1800' 的有效期字符串为秒数（范围 60s ~ 30d）。"""
+    """Parse a TTL string like '30m', '2h', '900s', '1d', or '1800' into seconds (range 60s to 30d)."""
     s = str(raw_ttl or "30m").strip().lower()
     m = re.fullmatch(r"(\d+)\s*([smhd]?)", s)
     if not m:
@@ -312,7 +312,7 @@ def issue_ephemeral_token(
     scope: str = "full",
     cidr: str = "",
 ) -> dict[str, Any]:
-    """签发无状态 HMAC-SHA256 防篡改限时子令牌 (`agt1.<payload>.<sig>`)。"""
+    """Issue a stateless, tamper-proof, time-limited HMAC-SHA256 sub-token (`agt1.<payload>.<sig>`)."""
     if scope not in ("readonly", "full"):
         raise ValueError(i18n.tr("scope 仅支持 'readonly' 或 'full'。"))
     norm_cidr = ""
@@ -376,7 +376,7 @@ def verify_access_token(
     *,
     via_query: bool = False,
 ) -> tuple[bool, str, str, str]:
-    """常量时间校验主密钥或限时子令牌。返回 (ok, reason, effective_scope, token_fingerprint)。"""
+    """Constant-time verification of a master key or ephemeral sub-token. Return (ok, reason, effective_scope, token_fingerprint)."""
     tok = str(raw_token or "").strip()
     master = str(cfg.get("master_key") or "")
     signing = str(cfg.get("signing_secret") or "")
@@ -386,10 +386,10 @@ def verify_access_token(
         hmac.compare_digest(b"dummy_a", b"dummy_b")
         return False, "missing_token", "readonly", ""
 
-    # 分支 1：永久主密钥 agk_...
+    # Branch 1: Permanent master key agk_...
     if tok.startswith("agk_"):
         if via_query:
-            # 架构铁律：URL 查询参数严禁传永久主密钥，防止 URL 日志泄漏
+            # Architectural rule: permanent master keys must never be passed in URL query parameters to prevent URL log leaks
             hmac.compare_digest(tok.encode("utf-8"), master.encode("utf-8"))
             return False, "master_key_forbidden_in_url", "readonly", ""
         matched = hmac.compare_digest(tok.encode("utf-8"), master.encode("utf-8"))
@@ -399,7 +399,7 @@ def verify_access_token(
         eff_scope = "readonly" if gw_ro else "full"
         return True, "ok", eff_scope, fp
 
-    # 分支 2：无状态 HMAC-SHA256 限时子令牌 agt1.<payload>.<sig>
+    # Branch 2: Stateless HMAC-SHA256 ephemeral sub-token agt1.<payload>.<sig>
     if tok.startswith("agt1."):
         parts = tok.split(".")
         if len(parts) != 3 or not parts[1] or not parts[2]:
@@ -432,7 +432,7 @@ def verify_access_token(
         if allowed_cidr:
             try:
                 ip_obj = ipaddress.ip_address(client_ip.split("%", 1)[0])
-                # IPv4-mapped IPv6 归一化
+                # Normalize IPv4-mapped IPv6 addresses
                 if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped:
                     ip_obj = ip_obj.ipv4_mapped
                 net_obj = ipaddress.ip_network(allowed_cidr, strict=False)
@@ -449,7 +449,7 @@ def verify_access_token(
 
 
 class Fail2BanLimiter:
-    """线程安全、内存有界的来源 IP 滑动窗口失败封禁器。"""
+    """Thread-safe, memory-bounded sliding-window failure limiter by source IP."""
 
     def __init__(
         self,
@@ -481,7 +481,7 @@ class Fail2BanLimiter:
             return False
 
     def record_failure(self, ip: str) -> bool:
-        """记录一次错误路径或鉴权失败；返回本次是否新触发了封禁。"""
+        """Record a bad path or authentication failure; return whether this event triggered a new ban."""
         now = time.monotonic()
         newly_banned = False
         with self._lock:
@@ -518,7 +518,7 @@ class Fail2BanLimiter:
 
 
 class McpSessionStore:
-    """强绑定令牌指纹与权限 Scope 的有界 MCP 会话状态表。"""
+    """Bounded MCP session state table strongly bound to token fingerprints and permission scopes."""
 
     def __init__(self, max_sessions: int = MAX_SESSIONS, ttl_sec: float = SESSION_TTL_SECONDS) -> None:
         self.max_sessions = max_sessions
@@ -677,7 +677,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
         return "httpd"
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-        # 禁用默认明文 URL 访问日志（防止 ?token= 被打印到终端），统一走脱敏审计日志
+        # Disable default plaintext URL access logs (prevent ?token= from printing to terminal); use redacted audit logs instead
         return
 
     def setup(self) -> None:
@@ -693,7 +693,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _extract_client_ip(self) -> str:
         peer_ip = str(self.client_address[0] or "").strip()
-        # 仅当直接连接来自本机受信任回环代理（Tailscale Funnel / 本地 Caddy）时，采信 X-Forwarded-For 首跳 IP
+        # Trust the first hop of X-Forwarded-For only when the direct connection comes from a trusted local loopback proxy (Tailscale Funnel / local Caddy)
         if peer_ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
             xff = str(self.headers.get("X-Forwarded-For") or "").strip()
             if xff:
@@ -718,7 +718,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
 
     def _send_stealth_404(self) -> None:
-        """零指纹特征空体 404（不向公网扫描器暴露背后是 MCP 还是普通空目录）。"""
+        """Zero-fingerprint empty 404 (avoids revealing to public scanners whether MCP or an empty directory is behind it)."""
         self.send_response(404)
         self._send_security_headers()
         self.send_header("Content-Length", "0")
@@ -754,7 +754,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
         if not raw_host:
             self.srv.write_audit("missing_host", ip=client_ip)
             return False
-        # 剥离端口（兼容 IPv6 [::1]:18088 与 domain:443）
+        # Strip port (supports IPv6 [::1]:18088 and domain:443)
         if raw_host.startswith("["):
             host_only = raw_host.split("]", 1)[0] + "]"
         else:
@@ -769,7 +769,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
 
         host_ok = host_only in allowed_hosts
         if not host_ok and host_only.endswith(".ts.net"):
-            # 若启动后才打开 Tailscale，实时刷新一次本机节点域名再比对（仅放行本机自身的 ts.net 域名）
+            # Refresh local node hostname once if Tailscale was started after launch before matching (allows only this machine's own ts.net domain)
             refreshed_dns = detect_tailscale_dns_name(timeout=1.0)
             if refreshed_dns:
                 self.srv._ts_dns_name = refreshed_dns
@@ -792,7 +792,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
         return True
 
     def _authenticate_and_route(self) -> tuple[dict[str, Any], str, str, str, str, urllib.parse.ParseResult] | None:
-        """执行前 4 层纵深安全校验；返回 (cfg, route_subpath, scope, token_fp, client_ip, parsed_url) 或 None。"""
+        """Execute layers 1-4 of defense-in-depth security checks; return (cfg, route_subpath, scope, token_fp, client_ip, parsed_url) or None."""
         client_ip = self._extract_client_ip()
         if self.srv.limiter.is_banned(client_ip):
             self._send_stealth_404()
@@ -820,7 +820,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_stealth_404()
             return None
 
-        # 提取令牌（优先 Header，仅在 allow_query_token=True 时允许短期子令牌走 ?token=）
+        # Extract token (prefer headers; allow short-lived sub-tokens via ?token= only when allow_query_token=True)
         raw_token = ""
         via_query = False
         auth_hdr = str(self.headers.get("Authorization") or "").strip()
@@ -879,7 +879,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
             self.srv.active_sse_streams += 1
 
         try:
-            # SSE 长连接期间切为非阻塞等待队列心跳，防止读超时误杀空闲 SSE 流
+            # Switch to non-blocking queue heartbeat wait during long SSE connections to avoid read timeouts killing idle streams
             try:
                 self.connection.settimeout(SSE_KEEPALIVE_SECONDS + 10.0)
             except Exception:  # noqa: BLE001
@@ -950,7 +950,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if sub_route == "sse":
-            # Legacy HTTP+SSE (2024-11-05): 创建会话并首帧下发 messages POST 端点（若使用 query token 则自动透传）
+            # Legacy HTTP+SSE (2024-11-05): create session and emit messages POST endpoint on first frame (pass through query token if used)
             try:
                 sess = self.srv.sessions.create(token_fp=tok_fp, scope=eff_scope, transport="legacy_sse")
             except OverflowError as exc:
@@ -1058,7 +1058,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
                 active_sid = sess["session_id"]
                 is_ro = sess["scope"] == "readonly" or eff_scope == "readonly"
             else:
-                # 兼容无状态单次 JSON-RPC 客户端（未携带 Mcp-Session-Id 直接调 tools/list 或 tools/call）
+                # Support stateless single-shot JSON-RPC clients (calling tools/list or tools/call without Mcp-Session-Id)
                 active_sid = ""
                 is_ro = eff_scope == "readonly"
 
@@ -1073,7 +1073,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
 
         extra_hdrs = {"Mcp-Session-Id": active_sid} if active_sid else {}
 
-        # 纯 Notification / Response 投递按规范返回 202 Accepted 空体
+        # Pure Notification / Response delivery returns empty 202 Accepted per spec
         if not responses:
             self._send_empty(202, extra_headers=extra_hdrs)
             return
@@ -1081,7 +1081,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
         accept_hdr = str(self.headers.get("Accept") or "").lower()
         wants_sse_only = ("text/event-stream" in accept_hdr) and ("application/json" not in accept_hdr)
         if wants_sse_only:
-            # 无缓冲 SSE 流式响应（穿透 Tailscale Funnel HTTPS 443 h2 与 Caddy flush_interval -1）
+            # Unbuffered SSE streaming response (passes through Tailscale Funnel HTTPS 443 h2 and Caddy flush_interval -1)
             chunks = b"".join(
                 f"event: message\ndata: {json.dumps(r, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
                 for r in responses
@@ -1104,7 +1104,7 @@ class HardenedMcpRequestHandler(http.server.BaseHTTPRequestHandler):
 
 
 # ---------------------------------------------------------------------------
-# 守护进程与生命周期控制
+# Daemon process and lifecycle control
 # ---------------------------------------------------------------------------
 
 def _read_daemon_pid() -> int:
@@ -1331,7 +1331,7 @@ def run_foreground_server(
 
 
 # ---------------------------------------------------------------------------
-# CLI 子命令实现 (`agx mcp-http ...`)
+# CLI subcommand implementations (`agx mcp-http ...`)
 # ---------------------------------------------------------------------------
 
 def _print_status_card(cfg: dict[str, Any], *, show_secrets: bool, pal: Any) -> None:

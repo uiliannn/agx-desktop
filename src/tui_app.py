@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Gemini Agent 全屏交互 TUI（基于 prompt_toolkit Application）。
+"""Gemini Agent full-screen interactive TUI (based on prompt_toolkit Application).
 
-核心特性：
-- 顶部状态栏（真实模型名、effort、thinking、通道、会话与 Vertex AI 网关实时状态徽章）
-- 可折叠 Vertex AI 兼容网关控制面板（Ctrl+G / /gw：Base URL、Vertex 端点、API Key 生成/轮换、实时请求日志）
-- CJK 宽度精确换行的可滚动对话视口（支持滚轮/PgUp/PgDn、实时 Thinking 竖线流、Ctrl+O 全历史热切换展开/折叠/隐藏）
-- 底部圆角多行输入框、浮动斜杠命令自动补全菜单与快捷键提示条
-- 异步流式推理与即时取消（Esc/Ctrl+C 立即终止 curl 子进程并保留会话上下文）
+Core features:
+- Top status bar (real model name, effort, thinking, channel, session, and live Vertex AI gateway status badge)
+- Collapsible Vertex AI-compatible gateway control panel (Ctrl+G / /gw: Base URL, Vertex endpoints, API key generation/rotation, live request logs)
+- Scrollable conversation viewport with accurate CJK-width wrapping (scroll wheel / PgUp / PgDn, live thinking stream with vertical bar, Ctrl+O to toggle expand/collapse/hide across full history)
+- Rounded multiline bottom input box, floating slash-command autocomplete menu, and keybinding hint bar
+- Async streaming inference with instant cancellation (Esc/Ctrl+C terminates the curl subprocess immediately while preserving session context)
 """
 
 from __future__ import annotations
@@ -180,7 +180,7 @@ TUI_STYLE = Style.from_dict({
 
 
 class InteractivePickerState:
-    """TUI 交互选择面板状态机（兼容 151 多题问卷 / 154 操作确认卡 / Elicitations / 网页历史会话选择器）。"""
+    """TUI interactive picker panel state machine (supports 151 multi-question questionnaires / 154 action confirmation cards / Elicitations / web history conversation picker)."""
 
     def __init__(self) -> None:
         self.active: bool = False
@@ -247,7 +247,7 @@ class InteractivePickerState:
         return None
 
     def current_options(self) -> list[dict[str, Any]]:
-        """返回当前展示的选项列表（questionnaire 末尾自动附加自定义输入项；conversation_picker 支持实时过滤与翻页）。"""
+        """Return the currently displayed option list (appends a custom input item for questionnaire; supports live filtering and paging for conversation_picker)."""
         if not self.prompt:
             return []
         k = self.kind()
@@ -332,7 +332,7 @@ class InteractivePickerState:
         self.opt_idx = 0
 
     def commit_custom_answer(self, text: str) -> str | None:
-        """提交当前题目的自定义回答，若所有题均已答完返回最终格式化文本，否则切到下一未答题。"""
+        """Submit a custom answer for the current question; returns the final formatted text if all questions are answered, otherwise advances to the next unanswered question."""
         val = text.strip()
         self.editing_custom = False
         if not val or self.kind() != "questionnaire" or not self.prompt:
@@ -341,7 +341,7 @@ class InteractivePickerState:
         return self._advance_or_finalize_questionnaire()
 
     def confirm_current(self) -> tuple[str, str | None]:
-        """确认当前高亮选项。返回 (action, payload)：action 为 'send' / 'custom' / 'next' / 'noop'。"""
+        """Confirm the currently highlighted option. Returns (action, payload) where action is 'send', 'custom', 'next', or 'noop'."""
         if not self.active or not self.prompt:
             return "noop", None
         k = self.kind()
@@ -411,7 +411,7 @@ def _fragments_width(frags: StyleAndTextTuples) -> int:
 
 
 def _truncate_to_width(text: str, max_width: int, ellipsis: str = "…") -> str:
-    """按终端 CJK 可见宽度精确截断文本，绝不超宽或截断乱码。"""
+    """Truncate text accurately by terminal CJK display width without overflowing or splitting wide characters."""
     limit = max(0, int(max_width))
     if limit == 0 or not text:
         return ""
@@ -431,7 +431,7 @@ def _truncate_to_width(text: str, max_width: int, ellipsis: str = "…") -> str:
 
 
 def _clip_fragments_to_width(frags: StyleAndTextTuples, max_width: int, ellipsis: str = "…") -> StyleAndTextTuples:
-    """将 styled fragments 列表严格裁剪至 max_width 列以内。"""
+    """Strictly clip a list of styled fragments to fit within max_width columns."""
     limit = max(1, int(max_width))
     if _fragments_width(frags) <= limit:
         return list(frags)
@@ -467,7 +467,7 @@ def _wrap_styled_fragments(
     first_prefix: StyleAndTextTuples | None = None,
     cont_prefix: StyleAndTextTuples | None = None,
 ) -> list[StyleAndTextTuples]:
-    """按终端 CJK 可见宽度精确折行 styled fragments，绝不破坏边框或切断宽字符。"""
+    """Wrap styled fragments accurately by terminal CJK display width without breaking borders or splitting wide characters."""
     max_w = max(12, int(width))
     fp = list(first_prefix or [])
     cp = list(cont_prefix if cont_prefix is not None else fp)
@@ -514,7 +514,7 @@ def _wrap_styled_fragments(
 
 
 def _inline_clean_to_fragments(text: str, base_style: str = "class:text") -> StyleAndTextTuples:
-    """将单行行内 Markdown 清洗为 prompt_toolkit styled fragments（支持加粗、行内代码、链接）。"""
+    """Parse single-line inline Markdown into prompt_toolkit styled fragments (supports bold, inline code, and links)."""
     out: StyleAndTextTuples = []
 
     def _parse_plain(seg: str) -> None:
@@ -589,7 +589,7 @@ def _get_pygments_lexer(lang: str) -> Any:
 
 
 def _token_to_style(ttype: Any) -> str:
-    """将 Pygments TokenType 映射到 One Dark Pro 代码块样式类。"""
+    """Map a Pygments TokenType to an One Dark Pro code-block style class."""
     s = str(ttype)
     if "Comment" in s:
         return "class:code.cmt"
@@ -613,12 +613,12 @@ def _token_to_style(ttype: Any) -> str:
 
 
 def _lex_code_lines(code_lines: list[str], lang: str) -> list[StyleAndTextTuples]:
-    """将多行代码做 Pygments 词法高亮并按行拆分为 styled fragments。"""
+    """Highlight multiline code with Pygments and split it per line into styled fragments."""
     if not code_lines:
         return []
     lex = _get_pygments_lexer(lang)
     if lex is None:
-        # 优雅降级：基础注释/引号着色，保留完整暗色代码底色
+        # Graceful degradation: basic comment/quote coloring while preserving the full dark code background
         fallback_rows: list[StyleAndTextTuples] = []
         for ln in code_lines:
             s_ln = ln.lstrip()
@@ -665,7 +665,7 @@ def _render_code_block_box(
     closed: bool = True,
     block_index: int | None = None,
 ) -> list[StyleAndTextTuples]:
-    """渲染无左右边框/无行号污染的可直接拖选语法高亮代码块（顶底细线 + 编号 + Pygments 高亮）。"""
+    """Render a syntax-highlighted code block without side borders or line numbers for clean drag-selection (top/bottom rules + header + Pygments highlighting)."""
     bar_w = max(28, min(width - 4, 96))
     lang_label = (lang or "code").strip()
     idx_prefix = f"#{block_index} " if block_index is not None else ""
@@ -688,7 +688,7 @@ def _render_code_block_box(
     code_max_w = max(16, width - 4)
     indent_code: StyleAndTextTuples = [("class:text", "  ")]
     for frag_row in highlighted:
-        # 零左右竖线、零行号、零行尾补齐空格：鼠标跨行拖选即 100% 纯净可运行代码
+        # No side bars, no line numbers, no trailing padding spaces: drag-selecting across lines yields 100% clean runnable code
         wrapped = _wrap_styled_fragments(frag_row or [("class:code.bg", "")], code_max_w, first_prefix=indent_code, cont_prefix=indent_code)
         out.extend(wrapped)
 
@@ -717,7 +717,7 @@ def _split_table_row(line: str) -> list[str]:
 
 
 def _render_markdown_table(table_lines: list[str], width: int) -> list[StyleAndTextTuples]:
-    """将 Markdown 表格渲染为 CJK 对齐的 Unicode 细框线表格。"""
+    """Render a Markdown table as a CJK-aligned Unicode thin-border table."""
     rows: list[list[str]] = []
     has_header = False
     for idx, ln in enumerate(table_lines):
@@ -779,13 +779,13 @@ def _render_answer_text_lines(
     markdown_mode: str,
     prompt: str,
 ) -> list[StyleAndTextTuples]:
-    """将助手回复渲染为支持 Pygments 代码语法高亮、表格框线与富样式 Markdown 的终端折行片段。"""
+    """Render an assistant reply into terminal-wrapped styled fragments with Pygments syntax highlighting, table borders, and rich Markdown."""
     if not text:
         return []
     indent: StyleAndTextTuples = [("class:text", "  ")]
     out_lines: list[StyleAndTextTuples] = []
 
-    # 仅显式选择 --markdown raw / `/md raw` 时原样输出原始源码
+    # Only output raw source verbatim when --markdown raw / `/md raw` is explicitly selected
     if markdown_mode == "raw":
         for raw_line in text.splitlines():
             out_lines.extend(_wrap_styled_fragments([("class:text", raw_line)], width, first_prefix=indent, cont_prefix=indent))
@@ -844,7 +844,7 @@ def _render_answer_text_lines(
                 out_lines.extend(_render_code_block_box(code_buf, lang, width, closed=closed, block_index=code_block_seq))
             continue
 
-        # 检测连续 Markdown 表格块
+        # Detect contiguous Markdown table blocks
         if "|" in raw_line and i + 1 < n and _is_table_sep_line(raw_lines[i + 1]):
             tbl_buf = [raw_line, raw_lines[i + 1]]
             i += 2
@@ -910,7 +910,7 @@ def _render_rounded_box(
     border_style: str = "class:border",
     title_style: str = "class:accent",
 ) -> list[StyleAndTextTuples]:
-    """绘制自适应终端宽度且 CJK 精确右对齐的圆角卡片。"""
+    """Draw a rounded card that adapts to terminal width with exact CJK right-edge alignment."""
     max_box_w = min(max(width, 24), min(max(width - 2, 24), 104))
     inner_w = max(20, max_box_w - 2)
     title_tag = f" {title} "
@@ -938,7 +938,7 @@ def _render_rounded_box(
 
 
 class TuiSlashCompleter(Completer):
-    """TUI 斜杠命令与参数实时补全器（支持模型、effort、思考模式与 Vertex 网关子命令）。"""
+    """Real-time completer for TUI slash commands and arguments (supports models, effort, thinking mode, and Vertex gateway subcommands)."""
 
     def __init__(self, tui: "GeminiTuiApp") -> None:
         self.tui = tui
@@ -1034,7 +1034,7 @@ class TuiSlashCompleter(Completer):
 
 
 class TranscriptControl(UIControl):
-    """自定义全屏对话视口控件：缓存折行行表、支持滚轮与键盘滚动、实时跟随流式底部。"""
+    """Custom full-screen conversation viewport control: caches wrapped lines, supports mouse-wheel and keyboard scrolling, and auto-follows streaming output at the bottom."""
 
     def __init__(self, tui: "GeminiTuiApp") -> None:
         self.tui = tui
@@ -1117,7 +1117,7 @@ class TranscriptControl(UIControl):
 
 
 class GeminiTuiApp:
-    """全屏交互式 Gemini Agent + Vertex AI 兼容网关 TUI 应用控制器。"""
+    """Full-screen interactive Gemini Agent + Vertex AI-compatible gateway TUI application controller."""
 
     def __init__(
         self,
@@ -1166,7 +1166,7 @@ class GeminiTuiApp:
         self._startup_notice = ""
         if self.conv_id:
             self._pending_resume_target = self.conv_id
-            # 若传入的是分享链/URL/非规范 ID，先清空展示位，待异步解析完填充真实 c_xxx
+            # If a share link / URL / non-canonical ID is passed, clear the display slot first and populate the real c_xxx once async resolution finishes
             if not isup.CONV_ID_RE.match(self.conv_id):
                 self.conv_id = ""
         elif getattr(args, "cont", False):
@@ -1179,11 +1179,11 @@ class GeminiTuiApp:
             else:
                 self._startup_notice = "本地尚无历史会话记录，已自动开启新会话"
 
-        # 校验初始模型与 effort 参数合法性
+        # Validate initial model and effort parameters
         ga.resolve_model_spec(self.model, self.mode_id, self.state)
         ga.resolve_effort_spec(self.effort)
 
-        # 运行时交互与流式状态
+        # Runtime interaction and streaming state
         self.render_version: int = 1
         self.entries: list[dict[str, Any]] = [{"kind": "welcome"}]
         self.turns_history: list[dict[str, Any]] = []
@@ -1200,10 +1200,10 @@ class GeminiTuiApp:
         self._last_ctrl_c_ts: float = 0.0
         self._last_scroll_ev_ts: float = 0.0
         self._loaded_history_limit: int = 40
-        # 默认关闭鼠标点击捕获以保留终端原生鼠标左键划选复制，同时启用 DECSET 1007 Alternate Scroll 让触控板/滚轮顺滑滚动历史
+        # Disable mouse click capture by default to preserve native terminal drag-select copy, while enabling DECSET 1007 Alternate Scroll for smooth touchpad/wheel history scrolling
         self.mouse_enabled: bool = False
 
-        # Vertex AI 网关面板与控制器
+        # Vertex AI gateway panel and controller
         self.gw_panel_open: bool = False
         self.gw_reveal_key: bool = False
         self.gw_external_running: bool = False
@@ -1213,7 +1213,7 @@ class GeminiTuiApp:
         self._cookie_sig: tuple[int, int, int] = vg._LiveRuntimeStore._safe_sig(ga.COOKIE_FILE)
         self._state_sig: tuple[int, int, int] = vg._LiveRuntimeStore._safe_sig(ga.STATE_FILE)
 
-        # 构建 prompt_toolkit 组件
+        # Build prompt_toolkit components
         ga._ensure_history_file()
         self.completer = TuiSlashCompleter(self)
         self.composer_buffer = Buffer(
@@ -1248,7 +1248,7 @@ class GeminiTuiApp:
         self.app.ttimeoutlen = 0.05
 
     def _reload_auth_if_changed(self) -> None:
-        """检测外部是否更新了 cookie.txt / session_state.json（如另开终端执行 agx login）并热同步。"""
+        """Detect external updates to cookie.txt / session_state.json (e.g., running agx login in another terminal) and hot-sync."""
         csig = vg._LiveRuntimeStore._safe_sig(ga.COOKIE_FILE)
         if csig != self._cookie_sig:
             self.cookie_str = ga.load_cookie()
@@ -1530,7 +1530,7 @@ class GeminiTuiApp:
         return out
 
     def _render_picker_panel(self) -> StyleAndTextTuples:
-        """渲染交互选择面板（支持 151 多题选择问卷 / 154 操作确认卡 / Elicitations 推荐选项）。"""
+        """Render the interactive picker panel (supports 151 multi-question questionnaires / 154 action confirmation cards / Elicitations suggested options)."""
         if not self.picker.active or not self.picker.prompt:
             return []
         cols = self._term_cols()
@@ -1881,7 +1881,7 @@ class GeminiTuiApp:
         return Layout(root, focused_element=self.composer_buffer)
 
     def build_transcript_lines(self, width: int) -> list[StyleAndTextTuples]:
-        """将全部结构化条目渲染为按 width 精确折行后的 styled lines。"""
+        """Render all structured entries into styled lines accurately wrapped to width."""
         out: list[StyleAndTextTuples] = []
         for entry in self.entries:
             kind = entry.get("kind")
@@ -1990,7 +1990,7 @@ class GeminiTuiApp:
                 )
             )
 
-        # 思考过程实时按当前 thinking_mode 动态渲染（Ctrl+O 立即刷新全部历史！）
+        # Render thinking process dynamically according to current thinking_mode (Ctrl+O refreshes all history immediately!)
         t_elapsed = turn.get("thought_elapsed")
         if t_elapsed is None and turn.get("thought_started_at") is not None:
             t_elapsed = max(0.0, time.monotonic() - float(turn["thought_started_at"]))
@@ -2117,7 +2117,7 @@ class GeminiTuiApp:
         width: int,
         out: list[StyleAndTextTuples],
     ) -> None:
-        """在对话历史视口内渲染 151 选择问卷、154 操作确认卡与推荐选项卡片。"""
+        """Render 151 questionnaires, 154 action confirmation cards, and suggested option cards inside the transcript viewport."""
         for p in prompts:
             kind = p.get("kind")
             if kind == "questionnaire":
@@ -2471,7 +2471,7 @@ class GeminiTuiApp:
                         self.flash(f"已记录自定义答案，请继续回答问题 {self.picker.q_idx + 1}")
                     self.invalidate()
                     return
-                # 若用户在底部输入框主动键入了命令或自定义文本，优先按常规输入提交并收起选择面板
+                # If the user typed a command or custom text in the bottom input box, submit it normally and dismiss the picker panel
                 if buf.text.strip():
                     self.picker.close()
                 else:
@@ -2524,7 +2524,7 @@ class GeminiTuiApp:
         return kb
 
     def submit_text(self, raw_text: str) -> None:
-        """统一入口：处理普通对话文本、// 转义文本或 / 斜杠命令。"""
+        """Unified entry point: handle normal chat text, // escaped text, or / slash commands."""
         cleaned = ga._unwrap_multiline_input(raw_text).strip()
         if not cleaned:
             return
@@ -2616,7 +2616,7 @@ class GeminiTuiApp:
                 return existing
             if not existing:
                 return list(incoming)
-            # 若 incoming 看起来是完整累积列表（长度 >= 已有且包含首条或扩展了首条）
+            # If incoming looks like a full cumulative list (length >= existing and contains or extends the first item)
             if len(incoming) >= len(existing) and (
                 incoming[0] == existing[0] or incoming[0].startswith(existing[0])
             ):
@@ -2782,7 +2782,7 @@ class GeminiTuiApp:
         self.active_cancel = None
         self.active_turn = None
 
-        # 遇到阻塞式交互卡片（151 选择问卷或 154 操作确认卡）自动弹出选择面板；推荐选项则闪现提示不抢焦点
+        # Auto-open the picker panel for blocking interactive cards (151 questionnaire or 154 confirmation card); flash a hint without stealing focus for suggested options
         if not result.get("cancelled") and prompts_found:
             primary_p = isup.pick_primary_prompt(prompts_found)
             if primary_p is not None and isup.has_blocking_prompt(prompts_found):
@@ -3012,7 +3012,7 @@ class GeminiTuiApp:
                 self.add_notice("剪贴板不可用（请手动复制）", payload.splitlines(), level="warn")
             return
 
-        # 默认 status
+        # Default: status
         cfg, _, _ = vg.ensure_gateway_config()
         if not self.gw_controller.is_running:
             urls = vg.build_gateway_urls(cfg)
@@ -3029,7 +3029,7 @@ class GeminiTuiApp:
         self.add_notice("Vertex AI 兼容网关状态", card.splitlines(), level="info")
 
     def handle_slash_command(self, raw_line: str) -> bool:
-        """处理 TUI 内斜杠命令，返回 False 表示退出 TUI。"""
+        """Handle in-TUI slash commands; returns False to exit the TUI."""
         cmd, _, arg = raw_line.strip().partition(" ")
         cmd_l = cmd.lower()
         arg = arg.strip()
@@ -3473,7 +3473,7 @@ class GeminiTuiApp:
                     limit=30,
                 )
             if not turns_data:
-                # 若本地新会话尚未拉到远端记录，回退导出当前 TUI 内存中的对话条目
+                # If the new local session has no remote records yet, fall back to exporting the in-memory TUI transcript entries
                 for entry in self.entries:
                     if entry.get("kind") == "turn":
                         turns_data.append({
@@ -3555,7 +3555,7 @@ class GeminiTuiApp:
             self.add_notice("拉取会话列表失败", [str(exc)], level="error")
 
     async def _async_open_conversation_picker(self, *, initial_filter: str = "") -> None:
-        """异步拉取账号下的 Gemini 网页全部历史会话并弹出交互式选择面板。"""
+        """Asynchronously fetch all web Gemini history conversations for the account and open the interactive picker panel."""
         self._reload_auth_if_changed()
         try:
             res = await asyncio.to_thread(
@@ -3600,7 +3600,7 @@ class GeminiTuiApp:
         self.invalidate()
 
     async def _async_load_more_conversations(self, page_token: str) -> None:
-        """为历史会话选择器异步加载下一页会话。"""
+        """Asynchronously load the next page of conversations for the history picker."""
         try:
             res = await asyncio.to_thread(
                 isup.fetch_account_conversations,
@@ -3624,7 +3624,7 @@ class GeminiTuiApp:
         history_limit: int = 40,
         jump_to_top: bool = False,
     ) -> None:
-        """异步解析任意会话 ID / 网页URL / 分享链接，回放完整历史对话并挂载末轮父坐标与选择卡片。"""
+        """Asynchronously resolve any conversation ID / web URL / share link, replay full history, and attach final-turn parent coordinates and picker cards."""
         self._reload_auth_if_changed()
         req_limit = max(8, min(int(history_limit or 40), 200))
         try:
@@ -3728,8 +3728,8 @@ class GeminiTuiApp:
             self.touch()
 
     def _set_alternate_scroll(self, enabled: bool) -> None:
-        """显式启用/复位 xterm DECSET 1007 (Alternate Scroll Mode)：
-        在备用屏幕且未劫持鼠标左键复制时，将触控板/滚轮滑动转为方向键滚动聊天历史。
+        """Explicitly enable/reset xterm DECSET 1007 (Alternate Scroll Mode):
+        Translates touchpad/wheel scrolling into arrow keys to scroll chat history on the alternate screen without hijacking left-click selection/copy.
         """
         seq = "\x1b[?1007h" if enabled else "\x1b[?1007l"
         try:
@@ -3739,7 +3739,7 @@ class GeminiTuiApp:
             pass
 
     async def run_async(self) -> int:
-        """在 asyncio 循环内启动全屏 TUI 并负责退出清理。"""
+        """Start the full-screen TUI inside the asyncio loop and handle cleanup on exit."""
         self._loop = asyncio.get_running_loop()
 
         if getattr(self.args, "with_gateway", False) or getattr(self.args, "gateway_port", None) is not None:
@@ -3785,7 +3785,7 @@ class GeminiTuiApp:
 
 
 def run_tui(args: argparse.Namespace) -> int:
-    """加载会话态并启动全屏交互 TUI（首次未登录时自动尝试连接本机 Chrome 会话）。"""
+    """Load session state and launch the full-screen interactive TUI (auto-connects to a local Chrome session on first unauthenticated launch)."""
     pal = ga.get_palette(args)
     cookie_str = ga.load_cookie()
     state = ga.load_state()

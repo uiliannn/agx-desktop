@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""agx 多协议模型选择器网关桥接层（OpenAI / Anthropic / Gemini 工具调用转译与客户端接入）。
+"""Multi-protocol model selector gateway bridge for agx (OpenAI / Anthropic / Gemini tool-call translation and client integration).
 
-职责：
-1. 将 OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses`) 与 Anthropic (`/v1/messages`, `/v1/messages/count_tokens`)
-   协议转换为 `agx` 上游 BG3 流式对话引擎，让主流 IDE 与 Agent CLI 可直接在 `/model` 或底部模型选择器中切换 `4 Carbon` / `4 Neon` / `4 Hydrogen`。
-2. 提供带每轮随机隔离标签（nonce）的双向工具调用合成器（Tool-Call Synthesis），兼容 OpenAI `tool_calls`、
-   OpenAI Responses `function_call`、Anthropic `tool_use` 与 Gemini/Vertex `functionCall`。
-3. 提供 `agx connect`（模型选择器配置生成与非破坏性注入/回滚）与 `agx launch`（零污染单会话接管 `agy` / `claude` / `codex` / `opencode` 的 `/model`）。
+Responsibilities:
+1. Translate OpenAI (`/v1/models`, `/v1/chat/completions`, `/v1/responses`) and Anthropic (`/v1/messages`, `/v1/messages/count_tokens`)
+   protocols to the `agx` upstream BG3 streaming chat engine, letting mainstream IDEs and Agent CLIs switch `4 Carbon` / `4 Neon` / `4 Hydrogen` directly in `/model` or bottom model selectors.
+2. Provide a bidirectional Tool-Call Synthesizer with per-turn random isolation tags (nonce), compatible with OpenAI `tool_calls`,
+   OpenAI Responses `function_call`, Anthropic `tool_use`, and Gemini/Vertex `functionCall`.
+3. Provide `agx connect` (model selector config generation and non-destructive injection/rollback) and `agx launch` (zero-pollution single-session `/model` takeover for `agy` / `claude` / `codex` / `opencode`).
 
-依赖要求：仅使用 Python 3 标准库。
+Dependencies: Python 3 standard library only.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ import agx_cli as ga
 import i18n
 
 
-# 离线/冷启动回退预设目录（当已同步账号 otAQ7b `available_models` 时，优先按当前账号真实拥有的模型动态生成选择器条目）
+# Offline/cold-start fallback preset catalog (when synced account otAQ7b provides `available_models`, dynamically generate selector items from models the account actually has)
 SELECTOR_PRIMARY_MODELS: tuple[tuple[str, str, str, str], ...] = (
     ("gemini-4-carbon-max", "Gemini 4 Carbon · Deep Think (Max)", "4 Carbon with max Deep Think effort", "MODE_CATEGORY_ULTRA"),
     ("gemini-4-carbon", "Gemini 4 Carbon (High / Ultra)", "4 Carbon frontier architecture & reasoning model", "MODE_CATEGORY_ULTRA"),
@@ -43,7 +43,7 @@ SELECTOR_PRIMARY_MODELS: tuple[tuple[str, str, str, str], ...] = (
     ("gemini-auto", "Gemini Auto", "Automatic Gemini Web routing", "MODE_CATEGORY_AUTO"),
 )
 
-# 跨生态客户端（Claude Code / Codex / OpenAI 兼容工具）模型家族 -> 抽象能力档位（flagship / coding / fast）
+# Cross-ecosystem client (Claude Code / Codex / OpenAI-compatible tools) model family -> abstract capability tier (flagship / coding / fast)
 EXTERNAL_MODEL_TIER_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"^claude-.*opus", re.IGNORECASE), "flagship"),
     (re.compile(r"^claude-.*sonnet", re.IGNORECASE), "coding"),
@@ -65,7 +65,7 @@ def _selector_slug_from_display(display_name: str) -> str:
 
 
 def build_account_selector_models(state: dict[str, Any] | None = None) -> list[tuple[str, str, str, str]]:
-    """根据当前登录账号 `available_models` 动态生成模型选择器条目（非 Ultra 账号不强塞无法调用的 Ultra 条目）。"""
+    """Dynamically generate model selector entries from the signed-in account's `available_models` (do not force-inject unusable Ultra entries on non-Ultra accounts)."""
     st = state if isinstance(state, dict) else ga.load_state()
     avail = st.get("available_models") if isinstance(st, dict) else None
     if not isinstance(avail, list) or not avail:
@@ -128,7 +128,7 @@ def build_account_selector_models(state: dict[str, Any] | None = None) -> list[t
 
 
 def resolve_tier_selector_slug(tier: str, state: dict[str, Any] | None = None) -> str:
-    """将抽象档位（`flagship` / `coding` / `fast`）解析为当前账号配置或实时可用的最佳模型选择器 ID。"""
+    """Resolve an abstract tier (`flagship` / `coding` / `fast`) to the configured or best live-available model selector ID for the current account."""
     norm_tier = (tier or "flagship").strip().lower()
     ucfg = ga._load_user_cfg()
     tm = ucfg.get("tier_mapping") if isinstance(ucfg.get("tier_mapping"), dict) else {}
@@ -150,7 +150,7 @@ def resolve_tier_selector_slug(tier: str, state: dict[str, Any] | None = None) -
                 return slug
     return selector_items[0][0] if selector_items else "gemini-auto"
 
-# 模型名末尾携带的可选思考档位后缀（仅当剥离后缀后仍是合法模型名时生效）
+# Optional thinking-effort suffix on model names (applies only when stripping the suffix leaves a valid model name)
 EFFORT_SUFFIX_RULES: tuple[tuple[str, str], ...] = (
     ("-deep-think", "max"),
     ("-xhigh", "max"),
@@ -165,7 +165,7 @@ EFFORT_SUFFIX_RULES: tuple[tuple[str, str], ...] = (
 
 
 class ProtocolApiError(Exception):
-    """按目标协议（openai / anthropic）格式化 HTTP 错误响应体。"""
+    """Format HTTP error response body according to the target protocol (openai / anthropic)."""
 
     def __init__(
         self,
@@ -218,7 +218,7 @@ def map_http_code_to_error_type(protocol: str, http_code: int) -> str:
 
 
 def strip_provider_prefix(raw_model: str) -> str:
-    """剥离客户端可能冠上的 provider 前缀（如 `agx/gemini-4-carbon` 或 `models/gemini-4-carbon`）。"""
+    """Strip any provider prefix prepended by clients (e.g., `agx/gemini-4-carbon` or `models/gemini-4-carbon`)."""
     m = (raw_model or "").strip().strip("/")
     for pfx in ("agx/", "agx-local/", "google/", "vertex_ai/", "vertex/", "openai/", "anthropic/", "models/"):
         if m.lower().startswith(pfx):
@@ -233,9 +233,9 @@ def split_model_and_effort_suffix(
     raw_model: str,
     resolver_fn: Callable[[str], tuple[str, str, str]],
 ) -> tuple[str, str, str, str, str]:
-    """解析带外部生态别名与思考强度后缀的模型标识。
+    """Resolve a model identifier with external ecosystem aliases and thinking-effort suffixes.
 
-    返回: `(bg3_model_arg, mode_id, canonical_selector_id, inferred_effort, base_canonical)`。
+    Returns: `(bg3_model_arg, mode_id, canonical_selector_id, inferred_effort, base_canonical)`.
     """
     cleaned = strip_provider_prefix(raw_model)
     for pat, tier_name in EXTERNAL_MODEL_TIER_RULES:
@@ -262,7 +262,7 @@ def build_unified_models_payload(
     vertex_models: list[dict[str, Any]],
     state: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """生成同时兼容 OpenAI (`object: list`, `data: [...]`)、Anthropic (`data`, `has_more`) 与 Gemini (`models`) 的动态账号模型目录。"""
+    """Generate a dynamic account model catalog compatible with OpenAI (`object: list`, `data: [...]`), Anthropic (`data`, `has_more`), and Gemini (`models`)."""
     created_ts = 1767225600  # 2026-01-01T00:00:00Z
     created_iso = "2026-01-01T00:00:00Z"
     data_items: list[dict[str, Any]] = []
@@ -309,12 +309,12 @@ def build_unified_models_payload(
 
 
 # ==============================================================================
-# 双向工具调用合成器（Per-Turn Nonce 隔离标签 + 增量流式拦截解析）
+# Bidirectional Tool-Call Synthesizer (Per-Turn Nonce isolation tags + incremental streaming interception parser)
 # ==============================================================================
 
 
 def new_tool_call_nonce() -> str:
-    """生成每轮独立的 8 位十六进制隔离标签后缀，防止源码字面量或外部文件内容误触发工具调用。"""
+    """Generate a per-turn 8-hex-digit isolation tag suffix to prevent source literals or external file contents from falsely triggering tool calls."""
     return secrets.token_hex(4)
 
 
@@ -329,9 +329,9 @@ def normalize_openai_tools(
     legacy_functions: Any = None,
     tool_choice: Any = None,
 ) -> tuple[list[dict[str, Any]], str, str]:
-    """将 OpenAI Chat Completions / Responses API 的 `tools` 与 `tool_choice` 归一化。
+    """Normalize `tools` and `tool_choice` from OpenAI Chat Completions / Responses API.
 
-    返回: `(canonical_tools, mode, forced_tool_name)`，其中 `mode` 为 `none` / `auto` / `required` / `forced`。
+    Returns: `(canonical_tools, mode, forced_tool_name)`, where `mode` is `none` / `auto` / `required` / `forced`.
     """
     mode = "auto"
     forced_name = ""
@@ -376,7 +376,7 @@ def normalize_openai_tools(
             desc = str(fn.get("description") or "").strip()
             params = fn.get("parameters") if isinstance(fn.get("parameters"), dict) else {"type": "object", "properties": {}}
         else:
-            # OpenAI Responses API 扁平 function 或旧版 functions 项
+            # OpenAI Responses API flat function or legacy functions item
             name = str(item.get("name") or "").strip()
             desc = str(item.get("description") or "").strip()
             params = item.get("parameters") if isinstance(item.get("parameters"), dict) else {"type": "object", "properties": {}}
@@ -396,7 +396,7 @@ def normalize_anthropic_tools(
     tools: Any,
     tool_choice: Any = None,
 ) -> tuple[list[dict[str, Any]], str, str]:
-    """将 Anthropic Messages API 的 `tools` 与 `tool_choice` 归一化。"""
+    """Normalize `tools` and `tool_choice` from the Anthropic Messages API."""
     mode = "auto"
     forced_name = ""
     if isinstance(tool_choice, dict):
@@ -437,7 +437,7 @@ def normalize_anthropic_tools(
 def normalize_vertex_tools(
     body: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], str, str]:
-    """将 Gemini / Vertex AI 请求中的 `tools[].functionDeclarations` 与 `toolConfig` 归一化。"""
+    """Normalize `tools[].functionDeclarations` and `toolConfig` from Gemini / Vertex AI requests."""
     tool_cfg = body.get("toolConfig") or body.get("tool_config") or {}
     fn_cfg = (
         (tool_cfg.get("functionCallingConfig") or tool_cfg.get("function_calling_config") or {})
@@ -505,7 +505,7 @@ def build_tool_protocol_directive(
     mode: str = "auto",
     forced_name: str = "",
 ) -> str:
-    """构造注入到 System Prompt 的确定性客户端工具调用协议指令。"""
+    """Build deterministic client-side tool-call protocol instructions to inject into the System Prompt."""
     if not tools or not nonce or mode == "none":
         return ""
     open_tag, close_tag = make_tool_tags(nonce)
@@ -532,7 +532,7 @@ def _parse_single_tool_call_json(
     raw_inner: str,
     allowed_names: set[str] | None = None,
 ) -> dict[str, Any] | None:
-    """容错解析单个工具调用标签内的 JSON 载荷。"""
+    """Leniently parse the JSON payload inside a single tool-call tag."""
     cleaned = (raw_inner or "").strip()
     if not cleaned:
         return None
@@ -562,7 +562,7 @@ def _parse_single_tool_call_json(
     if not name:
         return None
     if allowed_names and name not in allowed_names:
-        # 大小写容错修正
+        # Case-insensitive fallback match
         lower_map = {n.lower(): n for n in allowed_names}
         if name.lower() in lower_map:
             name = lower_map[name.lower()]
@@ -609,7 +609,7 @@ _LEADING_CLOSE_FENCE_RE = re.compile(r"^[ \t]*\r?\n?```[ \t]*\r?\n?")
 
 
 class StreamingToolCallParser:
-    """零泄漏增量流式工具调用解析器（支持任意 1 字节分片边界截断与并发多工具调用）。"""
+    """Zero-leakage incremental streaming tool-call parser (supports arbitrary 1-byte chunk splits and concurrent multi-tool calls)."""
 
     def __init__(self, nonce: str, allowed_names: set[str] | None = None) -> None:
         self.nonce = nonce
@@ -634,7 +634,7 @@ class StreamingToolCallParser:
         self._at_line_start = chunk.endswith("\n")
 
     def feed(self, delta: str) -> tuple[str, list[dict[str, Any]]]:
-        """推入新增文本分片，返回 `(立即可安全下发的可见文本, 本次闭合解析出的工具调用列表)`。"""
+        """Feed a new text chunk and return `(visible_text_safe_to_emit_now, newly_closed_parsed_tool_calls)`."""
         if not delta:
             return "", []
         if not self.enabled:
@@ -646,14 +646,14 @@ class StreamingToolCallParser:
 
         while self._buf:
             if self._eat_closing_fence and not self._in_tag:
-                # 等待至少凑够闭合 ``` 及其后一个字符，或识别同一代码围栏内的连续下一个 open_tag
+                # Wait until enough of the closing ``` plus the following char arrives, or detect the next consecutive open_tag inside the same code fence
                 stripped_l = self._buf.lstrip(" \t\r\n")
                 if not stripped_l:
                     if len(self._buf) < 32:
                         break
                     self._eat_closing_fence = False
                 elif self.open_tag.startswith(stripped_l) or stripped_l.startswith(self.open_tag):
-                    # 同一代码围栏内紧跟第二个工具调用：仅吞掉中间空白，保留 _eat_closing_fence 待末尾闭合 ```
+                    # Second tool call immediately following in the same code fence: only consume whitespace between them, keep _eat_closing_fence for the trailing ```
                     self._buf = stripped_l
                 elif ("```".startswith(stripped_l) and len(stripped_l) < 3) or stripped_l == "```":
                     break
@@ -683,7 +683,7 @@ class StreamingToolCallParser:
                     self._in_tag = True
                     continue
 
-                # 1. 检查缓冲区末尾是否可能是尚未收齐的 open_tag 前缀
+                # 1. Check whether the buffer tail may be an incomplete open_tag prefix
                 hold_from = len(self._buf)
                 max_prefix = min(len(self._buf), len(self.open_tag) - 1)
                 for k in range(max_prefix, 0, -1):
@@ -691,7 +691,7 @@ class StreamingToolCallParser:
                         hold_from = len(self._buf) - k
                         break
 
-                # 2. 若潜在 open_tag 前缀前紧邻悬挂代码块开头（或当前末尾正处于未完成的 ```lang\n 行首），一并暂扣
+                # 2. If a dangling code fence header precedes the potential open_tag prefix (or the tail is an incomplete ```lang\n line start), hold it back as well
                 head_before_tag = self._buf[:hold_from]
                 tail_start = max(0, len(head_before_tag) - 20)
                 tail_slice = head_before_tag[tail_start:]
@@ -727,7 +727,7 @@ class StreamingToolCallParser:
         return "".join(visible_out), ready_calls
 
     def flush(self) -> tuple[str, list[dict[str, Any]]]:
-        """流结束时冲刷残余缓冲区。"""
+        """Flush remaining buffer at stream end."""
         if not self.enabled or not self._buf:
             rem = self._buf
             self._buf = ""
@@ -752,7 +752,7 @@ class StreamingToolCallParser:
 
 
 # ==============================================================================
-# OpenAI / Responses / Anthropic 消息历史 -> BG3 提示词编译器
+# OpenAI / Responses / Anthropic message history -> BG3 prompt compiler
 # ==============================================================================
 
 
@@ -792,7 +792,7 @@ def compile_openai_chat_to_prompt(
     header_effort: str = "",
     model_inferred_effort: str = "",
 ) -> dict[str, Any]:
-    """将 OpenAI `/v1/chat/completions` 请求体编译为 BG3 上游执行计划。"""
+    """Compile an OpenAI `/v1/chat/completions` request body into an upstream BG3 execution plan."""
     raw_msgs = body.get("messages")
     if not isinstance(raw_msgs, list) or not raw_msgs:
         raise ProtocolApiError(
@@ -859,7 +859,7 @@ def compile_openai_chat_to_prompt(
         if text:
             turns.append(("User", text))
 
-    # JSON / Structured Output 指令合成
+    # Synthesize JSON / Structured Output instructions
     resp_fmt = body.get("response_format")
     if isinstance(resp_fmt, dict):
         fmt_type = str(resp_fmt.get("type") or "").strip().lower()
@@ -897,7 +897,7 @@ def compile_openai_chat_to_prompt(
                 blocks.append(f"[{label}]\n{content_txt}")
         prompt = "\n\n".join(blocks)
 
-    # 解析思考强度与 reasoning_content 开关
+    # Parse thinking effort and reasoning_content toggle
     include_reasoning = True
     if body.get("include_reasoning") is False or body.get("enable_thinking") is False:
         include_reasoning = False
@@ -961,7 +961,7 @@ def compile_openai_responses_to_prompt(
     header_effort: str = "",
     model_inferred_effort: str = "",
 ) -> dict[str, Any]:
-    """将 OpenAI `/v1/responses`（Codex CLI 默认协议）请求体编译为 BG3 上游执行计划。"""
+    """Compile an OpenAI `/v1/responses` (Codex CLI default protocol) request body into an upstream BG3 execution plan."""
     messages: list[dict[str, Any]] = []
     instructions = body.get("instructions")
     if isinstance(instructions, str) and instructions.strip():
@@ -1076,7 +1076,7 @@ def compile_anthropic_messages_to_prompt(
     header_effort: str = "",
     model_inferred_effort: str = "",
 ) -> dict[str, Any]:
-    """将 Anthropic `/v1/messages` 请求体编译为 BG3 上游执行计划。"""
+    """Compile an Anthropic `/v1/messages` request body into an upstream BG3 execution plan."""
     raw_msgs = body.get("messages")
     if not isinstance(raw_msgs, list) or not raw_msgs:
         raise ProtocolApiError(
@@ -1162,7 +1162,7 @@ def compile_anthropic_messages_to_prompt(
                 blocks.append(f"[{label}]\n{txt}")
         prompt = "\n\n".join(blocks)
 
-    # Anthropic thinking 仅在客户端显式开启 thinking (enabled / adaptive) 时返回 thinking content block
+    # Anthropic thinking returns a thinking content block only when the client explicitly enables thinking (enabled / adaptive)
     include_thinking_block = False
     effort = (header_effort or "").strip().lower()
     thinking_cfg = body.get("thinking")
@@ -1200,7 +1200,7 @@ def compile_anthropic_messages_to_prompt(
 
 
 # ==============================================================================
-# 一键模型选择器接入 (`agx connect`) 与零污染会话接管 (`agx launch`)
+# One-click model selector integration (`agx connect`) and zero-pollution session takeover (`agx launch`)
 # ==============================================================================
 
 CONNECT_TARGETS = ("all", "opencode", "codex", "cursor", "cherry-studio", "claude", "agy")
@@ -1267,7 +1267,7 @@ def build_opencode_provider_block(base_url: str, api_key: str, state: dict[str, 
 
 
 def apply_opencode_config(base_url: str, api_key: str, *, remove: bool = False, cfg_path: Path | None = None) -> tuple[Path, Path | None, bool]:
-    """安全合并或移除 `~/.config/opencode/opencode.json` 中的 `provider.agx`（保留所有其它字段）。"""
+    """Safely merge or remove `provider.agx` in `~/.config/opencode/opencode.json` (preserving all other fields)."""
     target = cfg_path or (Path.home() / ".config" / "opencode" / "opencode.json")
     data: dict[str, Any] = {}
     if target.exists():
@@ -1323,7 +1323,7 @@ def build_codex_toml_block(base_url: str, state: dict[str, Any] | None = None) -
 
 
 def apply_codex_config(base_url: str, *, remove: bool = False, cfg_path: Path | None = None) -> tuple[Path, Path | None, bool]:
-    """以受控标记块方式更新或移除 `~/.codex/config.toml` 中的 `[model_providers.agx]`，不破坏原有字节与注释。"""
+    """Update or remove `[model_providers.agx]` in `~/.codex/config.toml` via managed marker blocks without corrupting existing bytes or comments."""
     target = cfg_path or (Path.home() / ".codex" / "config.toml")
     existing = target.read_text(encoding="utf-8") if target.exists() else ""
     already_managed = _CODEX_BEGIN_MARK in existing
@@ -1359,7 +1359,7 @@ def render_connect_guide(
     api_key: str,
     show_secrets: bool,
 ) -> str:
-    """渲染各客户端把 `agx` 加入底部模型选择器或 `/model` 菜单的配置说明。"""
+    """Render configuration instructions for adding `agx` to each client's bottom model selector or `/model` menu."""
     key_disp = api_key if show_secrets else (ga.mask_secret(api_key, False) if api_key else "<YOUR_AGX_GATEWAY_KEY>")
     v1_url = f"{base_url.rstrip('/')}/v1"
     st = ga.load_state()
@@ -1419,7 +1419,7 @@ def render_connect_guide(
 
 
 def _resolve_real_binary(cmd_name: str) -> str | None:
-    """在 PATH 中定位真实可执行文件路径（避免被同名 shell alias 吞掉环境变量）。"""
+    """Locate the real executable path in PATH (avoiding shell aliases of the same name swallowing env vars)."""
     self_path = ga.get_self_entrypoint_path().resolve()
     for entry in os.environ.get("PATH", "").split(os.pathsep):
         if not entry:
@@ -1434,7 +1434,7 @@ def _resolve_real_binary(cmd_name: str) -> str | None:
 
 
 def _ensure_daemon_gateway_running(vg_mod: Any, pal: ga.AnsiPalette) -> tuple[dict[str, Any], dict[str, str], str]:
-    """确保本地后台网关在运行，若未运行则自动拉起守护进程。"""
+    """Ensure the local background gateway is running, starting the daemon automatically if not."""
     cfg, _, _ = vg_mod.ensure_gateway_config()
     urls = vg_mod.build_gateway_urls(cfg)
     api_key = vg_mod.get_primary_api_key(cfg)
@@ -1468,7 +1468,7 @@ def _ensure_daemon_gateway_running(vg_mod: Any, pal: ga.AnsiPalette) -> tuple[di
 
 
 def _prepare_isolated_claude_dir() -> Path:
-    """为 `agx launch claude` 准备 0700 独立配置目录，隔离官方 OAuth 登录态并写入免引导标记。"""
+    """Prepare an isolated 0700 config directory for `agx launch claude`, isolating official OAuth state and writing the onboarding-skip marker."""
     iso_dir = ga.BASE_DIR / "harnesses" / "claude"
     iso_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(iso_dir, 0o700)
@@ -1482,7 +1482,7 @@ def _prepare_isolated_claude_dir() -> Path:
             enforce_mode=True,
         )
 
-    # 软链用户原有的只读 skills / commands（不复制 .credentials.json / oauth token）
+    # Symlink user's existing read-only skills / commands (do not copy .credentials.json / oauth token)
     orig_claude = Path.home() / ".claude"
     for subdir_name in ("skills", "commands", "agents"):
         src = orig_claude / subdir_name
@@ -1503,7 +1503,7 @@ def build_launch_command_and_env(
     api_key: str,
     model_override: str = "",
 ) -> tuple[list[str], dict[str, str]]:
-    """构造 `agx launch <target>` 所需的子进程 argv 与隔离环境变量字典。"""
+    """Build subprocess argv and isolated environment variable dict required by `agx launch <target>`."""
     env = dict(os.environ)
     v1_url = f"{base_url.rstrip('/')}/v1"
 
@@ -1698,7 +1698,7 @@ def register_bridge_subparsers(
     subparsers: argparse._SubParsersAction[Any],
     add_color_fn: Callable[[argparse.ArgumentParser], None],
 ) -> None:
-    """向主 CLI 注册 `connect` 与 `launch`（别名 `wrap`）子命令。"""
+    """Register `connect` and `launch` (alias `wrap`) subcommands on the main CLI."""
     p_conn = subparsers.add_parser(
         "connect",
         allow_abbrev=False,
