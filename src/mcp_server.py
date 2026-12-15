@@ -1945,27 +1945,45 @@ def _handle_jsonrpc_message(msg: dict[str, Any], *, readonly: bool = False) -> d
 
 def serve_stdio() -> int:
     """运行标准 stdio JSON-RPC 2.0 MCP Server（严格保持 stdout 纯净）。"""
-    for raw_line in sys.stdin:
-        line = raw_line.lstrip("\ufeff").strip()
-        if not line:
-            continue
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+    try:
+        for raw_line in sys.stdin:
+            line = raw_line.lstrip("\ufeff").strip()
+            if not line:
+                continue
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError as exc:
+                _emit_jsonrpc({
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {"code": -32700, "message": f"Parse error: {exc}"},
+                })
+                continue
+            if isinstance(msg, list):
+                for item in msg:
+                    if isinstance(item, dict):
+                        resp = _handle_jsonrpc_message(item)
+                        if resp is not None:
+                            _emit_jsonrpc(resp)
+            elif isinstance(msg, dict):
+                resp = _handle_jsonrpc_message(msg)
+                if resp is not None:
+                    _emit_jsonrpc(resp)
+    except Exception:
+        import traceback
+        log_root = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / ".config")) / "agx" / "logs"
         try:
-            msg = json.loads(line)
-        except json.JSONDecodeError as exc:
-            _emit_jsonrpc({
-                "jsonrpc": "2.0",
-                "id": None,
-                "error": {"code": -32700, "message": f"Parse error: {exc}"},
-            })
-            continue
-        if isinstance(msg, list):
-            for item in msg:
-                if isinstance(item, dict):
-                    resp = _handle_jsonrpc_message(item)
-                    if resp is not None:
-                        _emit_jsonrpc(resp)
-        elif isinstance(msg, dict):
-            resp = _handle_jsonrpc_message(msg)
-            if resp is not None:
-                _emit_jsonrpc(resp)
+            log_root.mkdir(parents=True, exist_ok=True)
+            with open(log_root / "mcp-serve.log", "a", encoding="utf-8") as fh:
+                fh.write(traceback.format_exc() + "\n")
+        except Exception:
+            pass
+        raise
     return 0
