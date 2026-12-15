@@ -3,6 +3,11 @@
   <br/>
   <strong>AGX + AGX Desktop</strong> · <strong>Gemini Web Pool, Gateway Tri-Protocolo, MCP &amp; App Desktop</strong>
   <p>
+    <a href="README.md"><strong>Português (Brasil)</strong></a> ·
+    <a href="README.en.md">English</a> ·
+    <a href="AI_INSTALL.md">Instalação por IA (1-Click)</a>
+  </p>
+  <p>
     Baseado na ideia inicial e no projeto original <a href="https://github.com/xsser/agx"><strong>xsser/agx</strong></a>, expandido com cliente desktop nativo em <strong>Tauri v2 (Rust + React)</strong>, suporte aprimorado para <strong>Windows</strong> e idioma <strong>pt-BR</strong> embutido como padrão.
   </p>
 </div>
@@ -17,6 +22,9 @@ Sobre essa base, este monorepo reúne:
 - **`src/`, `bin/`, `scripts/`**: núcleo CLI, Gateway HTTP/SSE e servidor MCP `agx` com **`pt-BR` embutido como idioma padrão**, UTF-8 forçado no `agx mcp-serve` no Windows e registro de tracebacks em `mcp-serve.log`.
 - **`desktop/`**: aplicativo desktop **AGX Desktop** construído em **Tauri v2 + Rust + React + TypeScript** (detalhes também em [`desktop/README.md`](desktop/README.md)).
 
+> [!TIP]
+> **Instalação direta por IAs:** Quer que uma IA (Antigravity, Claude Code, Cursor, Codex, DeepSeek Harness) instale e configure tudo automaticamente? Use o guia dedicado em **[`AI_INSTALL.md`](AI_INSTALL.md)**.
+
 ---
 
 ## Estrutura do Repositório
@@ -27,6 +35,8 @@ agx/
 ├── bin/          # Binário empacotado (agx e agx.sh)
 ├── scripts/      # Empacotador determinístico (pack.py)
 ├── desktop/      # Aplicativo Desktop (Tauri v2 + Rust + React/TS)
+├── AI_INSTALL.md # Guia de instalação automática para agentes de IA
+├── README.en.md  # Versão em inglês do README
 └── docs/         # Documentação multilíngue original
 ```
 
