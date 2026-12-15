@@ -28,6 +28,7 @@ from typing import Any, Callable
 
 SUPPORTED_LANGS: tuple[str, ...] = (
     "auto",
+    "pt-BR",
     "en",
     "zh-CN",
     "zh-TW",
@@ -40,6 +41,7 @@ SUPPORTED_LANGS: tuple[str, ...] = (
 
 LANG_DISPLAY_NAMES: dict[str, str] = {
     "auto": "Auto (System / Terminal Locale)",
+    "pt-BR": "Português (Brasil)",
     "en": "English",
     "zh-CN": "简体中文 (Simplified Chinese)",
     "zh-TW": "繁體中文 (Traditional Chinese)",
@@ -67,6 +69,7 @@ _CUSTOM_PACK_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
 
 _ARGPARSE_HEADINGS: dict[str, dict[str, str]] = {
     "usage: ": {
+        "pt-BR": "uso: ",
         "en": "usage: ",
         "zh-CN": "用法: ",
         "zh-TW": "用法: ",
@@ -77,6 +80,7 @@ _ARGPARSE_HEADINGS: dict[str, dict[str, str]] = {
         "de": "Verwendung: ",
     },
     "positional arguments": {
+        "pt-BR": "argumentos posicionais",
         "en": "positional arguments",
         "zh-CN": "位置参数",
         "zh-TW": "位置參數",
@@ -87,6 +91,7 @@ _ARGPARSE_HEADINGS: dict[str, dict[str, str]] = {
         "de": "Positionsargumente",
     },
     "options": {
+        "pt-BR": "opções",
         "en": "options",
         "zh-CN": "可选参数",
         "zh-TW": "可選參數",
@@ -97,6 +102,7 @@ _ARGPARSE_HEADINGS: dict[str, dict[str, str]] = {
         "de": "Optionen",
     },
     "optional arguments": {
+        "pt-BR": "opções",
         "en": "options",
         "zh-CN": "可选参数",
         "zh-TW": "可選參數",
@@ -107,6 +113,7 @@ _ARGPARSE_HEADINGS: dict[str, dict[str, str]] = {
         "de": "Optionen",
     },
     "subcommands": {
+        "pt-BR": "subcomandos",
         "en": "subcommands",
         "zh-CN": "子命令",
         "zh-TW": "子命令",
@@ -117,6 +124,7 @@ _ARGPARSE_HEADINGS: dict[str, dict[str, str]] = {
         "de": "Unterbefehle",
     },
     "show this help message and exit": {
+        "pt-BR": "mostra esta mensagem de ajuda e sai",
         "en": "show this help message and exit",
         "zh-CN": "显示此帮助信息并退出",
         "zh-TW": "顯示此說明訊息並退出",
@@ -147,6 +155,8 @@ def normalize_lang_code(raw: str | None) -> str:
         return "zh-TW"
     if low in ("zh", "zh-cn", "zh-sg", "zh-hans", "chs", "cn") or low.startswith("zh-hans-") or low.startswith("zh-"):
         return "zh-CN"
+    if low in ("pt", "pt-br") or low.startswith("pt-"):
+        return "pt-BR"
     if low == "en" or low.startswith("en-"):
         return "en"
     if low in ("ja", "jp") or low.startswith("ja-"):
@@ -293,7 +303,7 @@ def resolve_ui_lang_with_source() -> tuple[str, str]:
     if os_loc and os_loc != "auto":
         return os_loc, "os:native"
 
-    return "en", "default"
+    return "pt-BR", "default"
 
 
 def get_ui_lang() -> str:

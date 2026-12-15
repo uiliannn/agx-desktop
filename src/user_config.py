@@ -32,7 +32,7 @@ from typing import Any, Callable, Iterator
 
 DEFAULT_USER_CONFIG: dict[str, Any] = {
     "ui": {
-        "lang": "auto",
+        "lang": "pt-BR",
         "svg_render": "auto",
     },
     "auth": {
